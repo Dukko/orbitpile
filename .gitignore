@@ -15,6 +15,7 @@ DerivedData/
 !default.perspectivev3
 *.hmap
 *.ipa
+*.xcarchive
 *.dSYM.zip
 *.dSYM
 

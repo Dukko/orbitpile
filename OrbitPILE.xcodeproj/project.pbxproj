@@ -12,6 +12,7 @@
 		12EA804C3947C42F8052563C /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECD529C7110E39BEC274A02A /* KeychainStore.swift */; };
 		15D4218292EE4ABD226B355E /* BookCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E20D9ECA72B7558C431BD0 /* BookCoverView.swift */; };
 		15DBC44992DDD672083C668D /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C059E68CE2039679EEAF139 /* RootTabView.swift */; };
+		1A5170702CCECE9A887ECC52 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C0183B2AB9AB0661D3666384 /* PrivacyInfo.xcprivacy */; };
 		1BC3A8F05DAD4F99D794781E /* CawpileGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16192F73BEA429A8B5880AAC /* CawpileGuide.swift */; };
 		275EEF5F9713BF5126B0CEE5 /* ServerSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FD7001E3E6EEEA0C1FF9AF /* ServerSettingsView.swift */; };
 		2FCA8861A8ACE8D479BAC29A /* DraftStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE011AC3DE78532AA4CA9812 /* DraftStoreTests.swift */; };
@@ -67,6 +68,7 @@
 		B73640D864558E8D4D78AD97 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BCEA7DC0B2663E95DD155348 /* CawpileEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CawpileEngineTests.swift; sourceTree = "<group>"; };
 		BD100DA0467AE14E90DF8951 /* CawpileLetterRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CawpileLetterRail.swift; sourceTree = "<group>"; };
+		C0183B2AB9AB0661D3666384 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		C7E20D9ECA72B7558C431BD0 /* BookCoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookCoverView.swift; sourceTree = "<group>"; };
 		DC28ABC8CD9AE557DAC3723D /* OrbitPILE.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OrbitPILE.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE2A9476A5E22A02579BE713 /* DemoBookRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoBookRepository.swift; sourceTree = "<group>"; };
@@ -108,6 +110,7 @@
 			children = (
 				B73640D864558E8D4D78AD97 /* Assets.xcassets */,
 				30FAF13B1B5C7DE96B23E009 /* Info.plist */,
+				C0183B2AB9AB0661D3666384 /* PrivacyInfo.xcprivacy */,
 				842B9F4F888D12DDE786FE54 /* App */,
 				68FAAA2B75D85420BE5E13A5 /* Components */,
 				D9D354A51A74976E3C8BED1D /* DesignSystem */,
@@ -277,6 +280,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000E662A33905A71E2A75548 /* Assets.xcassets in Resources */,
+				1A5170702CCECE9A887ECC52 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -339,12 +343,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = OrbitPILE/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dukko.orbitpile;
 				SDKROOT = iphoneos;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
@@ -358,12 +364,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = OrbitPILE/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dukko.orbitpile;
 				SDKROOT = iphoneos;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
