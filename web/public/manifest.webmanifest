@@ -1,0 +1,17 @@
+{
+  "name": "OrbitPILE",
+  "short_name": "OrbitPILE",
+  "description": "Step-by-step CAWPILE book rating companion for BookOrbit.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F1E7",
+  "theme_color": "#E0523E",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+services:
+  orbitpile:
+    image: ghcr.io/dukko/orbitpile:latest
+    build: .
+    container_name: orbitpile
+    ports:
+      - "8080:8080"
+    environment:
+      # Optional: preconfigure your BookOrbit instance (use http://bookorbit:3000 on a shared Docker network).
+      # BOOKORBIT_URL: http://bookorbit:3000
+      # Optional: inject a Read & Write API key server-side so browsers never see it.
+      # BOOKORBIT_API_KEY: bo_your_read_write_api_key
+      # Optional: allow users to enter a different BookOrbit URL even when BOOKORBIT_URL is set.
+      # ALLOW_CUSTOM_SERVER: "true"
+      TZ: UTC
+    restart: unless-stopped

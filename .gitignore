@@ -22,6 +22,10 @@ DerivedData/
 # macOS
 .DS_Store
 
+# Web self-hosted build
+web/node_modules/
+web/dist/
+
 # Impeccable runtime & local files (keep PRODUCT.md, DESIGN.md, surfaces, design.json, config.json)
 .impeccable/config.local.json
 .impeccable/mocks/
