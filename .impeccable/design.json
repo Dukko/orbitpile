@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-31T18:36:00Z",
+  "title": "Design System: OrbitPILE",
+  "extensions": {
+    "colorMeta": {
+      "cobalt": {
+        "role": "primary",
+        "displayName": "Zine Cobalt",
+        "canonical": "#1F4E8C",
+        "tonalRamp": [
+          "#0E233F",
+          "#153661",
+          "#1F4E8C",
+          "#2F66AE",
+          "#4B82C9",
+          "#72A0DC",
+          "#A4C2EA",
+          "#E3ECF8"
+        ]
+      },
+      "coral": {
+        "role": "primary",
+        "displayName": "Zine Coral-Vermilion",
+        "canonical": "#E0523E",
+        "tonalRamp": [
+          "#4D1811",
+          "#7D261A",
+          "#B23A2A",
+          "#E0523E",
+          "#EC7564",
+          "#F2988B",
+          "#F7C0B8",
+          "#FBE4DF"
+        ]
+      },
+      "teal": {
+        "role": "secondary",
+        "displayName": "Press Teal",
+        "canonical": "#2D6A5F",
+        "tonalRamp": [
+          "#112B26",
+          "#1C473F",
+          "#2D6A5F",
+          "#3F8E80",
+          "#58B0A0",
+          "#82CBBF",
+          "#B3E1D9",
+          "#E2F4F1"
+        ]
+      },
+      "newsprint": {
+        "role": "neutral",
+        "displayName": "Warm Newsprint",
+        "canonical": "#F6F1E7",
+        "tonalRamp": [
+          "#192438",
+          "#3A465C",
+          "#616C7F",
+          "#8C939E",
+          "#B9B4AA",
+          "#D9CFC0",
+          "#EDE5D6",
+          "#F6F1E7"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "large-title": {
+        "displayName": "Large Title",
+        "purpose": "Top-level NavigationStack headers."
+      },
+      "score-display": {
+        "displayName": "Score Display",
+        "purpose": "Hero CAWPILE average and active 1–10 readout."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Featured book titles and active category headings."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Primary CTAs, section headings, and breakdown values."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Guides, examples, and metadata copy."
+      },
+      "stamp-label": {
+        "displayName": "Stamp Label",
+        "purpose": "CAWPILE stamp rail tiles and counters."
+      }
+    },
+    "shadows": [
+      {
+        "name": "zine-offset",
+        "value": "4px 4px 0 #1F4E8C",
+        "purpose": "Single hero card per surface only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "step-ease",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "180–220ms letter step and disclosure transitions; respects Reduce Motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "iphone-portrait",
+        "value": "390px"
+      },
+      {
+        "name": "iphone-max",
+        "value": "440px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary coral action for starting, advancing, or saving a CAWPILE rating.",
+      "html": "<button class=\"ds-btn-primary\">Resume at Plot →</button>",
+      "css": ".ds-btn-primary { width: 100%; height: 50px; border: none; border-radius: 12px; background: #E0523E; color: #FFFFFF; font-family: -apple-system, sans-serif; font-size: 16px; font-weight: 700; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(0.95); } .ds-btn-primary:active { transform: scale(0.99); } .ds-btn-primary:focus-visible { outline: 2px solid #1F4E8C; outline-offset: 2px; }"
+    },
+    {
+      "name": "Disabled Step Button",
+      "kind": "button",
+      "refersTo": "button-disabled",
+      "description": "Legible inactive state before the user selects a score.",
+      "html": "<button class=\"ds-btn-disabled\" disabled>Pick a score to continue →</button>",
+      "css": ".ds-btn-disabled { width: 100%; height: 50px; border: 1.25px solid #D9CFC0; border-radius: 12px; background: #F1E9D9; color: #4A566C; font-family: -apple-system, sans-serif; font-size: 16px; font-weight: 700; }"
+    },
+    {
+      "name": "Hero Book Card",
+      "kind": "card",
+      "refersTo": "card-hero",
+      "description": "Single offset-shadow focal card on To Rate and Rating Reveal.",
+      "html": "<div class=\"ds-hero-card\">The Glass Observatory</div>",
+      "css": ".ds-hero-card { background: #FFFDF8; border: 2px solid #1F4E8C; border-radius: 18px; padding: 18px; box-shadow: 4px 4px 0 #1F4E8C; color: #192438; font-family: -apple-system, sans-serif; font-weight: 800; }"
+    },
+    {
+      "name": "CAWPILE Stamp Tile (Scored)",
+      "kind": "chip",
+      "refersTo": "stamp-tile-scored",
+      "description": "Completed letter tile inside the 7-step stamp rail.",
+      "html": "<div class=\"ds-stamp-scored\">C<br>9</div>",
+      "css": ".ds-stamp-scored { width: 42px; height: 44px; border-radius: 9px; background: #1F4E8C; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; text-align: center; font-family: -apple-system, sans-serif; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "CAWPILE Stamp Tile (Active)",
+      "kind": "chip",
+      "refersTo": "stamp-tile-active",
+      "description": "Current active letter tile inside the 7-step stamp rail.",
+      "html": "<div class=\"ds-stamp-active\">P<br>–</div>",
+      "css": ".ds-stamp-active { width: 42px; height: 44px; border-radius: 9px; background: #E0523E; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; text-align: center; font-family: -apple-system, sans-serif; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Zine Stamp",
+    "overview": "OrbitPILE treats book rating like stamping a cheerful two-color risograph zine—warm newsprint paper, bold cobalt structure, coral-vermilion action ink, and tactile rubber-stamp letter tiles (C A W P I L E). Instead of confronting readers with a sterile spreadsheet wall or vague 5-star guesswork, every screen keeps one clear task in view with plain-language guides, concrete examples, and zero guilt.\n\nThe interface stays grounded in native iOS HIG structure: standard TabView, large-title NavigationStack, semantic Dynamic Type, SF Symbols, and native inset grouped Form settings. The risograph world contributes four disciplined elements only—adaptive newsprint/indigo-night palette, solid ink-bordered cards, strict tabular numerals, and the signature C A W P I L E stamp rail and scrubber.",
+    "keyCharacteristics": [
+      "Adaptive two-color risograph inks on warm newsprint (Light) and deep indigo-night slate (Dark).",
+      "One offset-shadow hero card per focal surface; secondary cards remain flat with crisp borders.",
+      "Rubber-stamp C A W P I L E letter tiles providing instant progress, state, and direct navigation.",
+      "Strict tabular digits (monospacedDigit()) across every score tile, counter, and decimal reveal.",
+      "Native iOS Liquid Glass bars, SF Symbols, Dynamic Type, Reduce Motion support, and 44×44pt minimum touch targets."
+    ],
+    "rules": [
+      {
+        "name": "The Two-Ink Action Rule",
+        "body": "Coral-vermilion marks the primary action or active current step—never use coral as passive decorative fill on inactive cards.",
+        "section": "colors"
+      },
+      {
+        "name": "The Crisp Disabled Rule",
+        "body": "Disabled buttons use muted paper fill with secondaryInk text and a hairline border so labels stay legible while unmistakably inactive.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use semantic ZineTheme colors so Light Mode newsprint (#F6F1E7) and Dark Mode indigo-night (#131A29) stay balanced and legible.",
+      "Do apply monospacedDigit() on every number, counter, tile badge, and rating readout.",
+      "Do keep tap targets at least 44×44 pt and provide tap + VoiceOver alternatives to drag/swipe gestures.",
+      "Do keep status chips and metadata beneath book titles rather than as floating eyebrows above headings.",
+      "Do save partial drafts automatically and offer guilt-free Save & Pause."
+    ],
+    "donts": [
+      "Don't place a colored accent stripe down one side of a rounded card or cover.",
+      "Don't stack multiple offset-shadow hero cards on the same screen—reserve the offset shadow for the single focal card.",
+      "Don't use raw Unicode stars or emojis in place of SF Symbols.",
+      "Don't render disabled buttons with unreadable low-contrast white-on-gray text.",
+      "Don't use font sizes below 11 pt (caption2)."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "f387b9f78ff64192e2df79a58446dcc68735801780a4b43de99b4a7847a62102"
+  }
+}
