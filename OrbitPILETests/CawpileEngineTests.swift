@@ -83,6 +83,21 @@ final class CawpileEngineTests: XCTestCase {
                 for score in 1...10 {
                     XCTAssertFalse(guide.anchor(for: score).isEmpty, "\(variant).\(slot) missing anchor for \(score)")
                 }
+
+                let allStrings = [
+                    guide.name,
+                    guide.shortPrompt,
+                    guide.plainExplanation,
+                    guide.notToOverthink,
+                ]
+                    + guide.reflectionQuestions
+                    + VibeBand.allCases.flatMap { [guide.vibeCopy(for: $0).title, guide.vibeCopy(for: $0).subtitle] }
+                    + (1...10).map { guide.anchor(for: $0) }
+
+                for text in allStrings {
+                    XCTAssertFalse(text.contains("—"), "\(variant).\(slot) contains em-dash: \(text)")
+                    XCTAssertFalse(text.contains("*"), "\(variant).\(slot) contains raw asterisk: \(text)")
+                }
             }
         }
     }

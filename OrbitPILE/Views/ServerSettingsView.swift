@@ -126,7 +126,7 @@ struct ServerSettingsView: View {
 
                 Section("About CAWPILE") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Each book is scored from 1 to 10 across seven categories (Fiction: Characters, Atmosphere, Writing, Plot, Intrigue, Logic, Enjoyment — Non-fiction: Credibility, Authenticity, Writing, Personal impact, Intrigue, Logic, Enjoyment).")
+                        Text("Each book is scored from 1 to 10 across seven categories. Fiction uses Characters, Atmosphere, Writing, Plot, Intrigue, Logic, and Enjoyment. Non-fiction uses Credibility, Authenticity, Writing, Personal impact, Intrigue, Logic, and Enjoyment.")
                             .font(.footnote)
                             .foregroundStyle(ZineTheme.secondaryInk)
                         Text("Matches BookOrbit's exact native formula: score = mean rounded to 1 decimal; stars = rounded score halved (0.5–5.0).")

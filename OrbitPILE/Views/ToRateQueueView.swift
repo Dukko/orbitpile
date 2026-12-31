@@ -257,7 +257,7 @@ struct ToRateQueueView: View {
             Text("Every finished book is rated")
                 .font(.title3.weight(.heavy))
                 .foregroundStyle(ZineTheme.ink)
-            Text("Nice work taking it one letter at a time. You can always revisit or tweak any book in History.")
+            Text("You're all caught up. You can revisit or change any rating in History.")
                 .font(.subheadline)
                 .foregroundStyle(ZineTheme.secondaryInk)
                 .multilineTextAlignment(.center)

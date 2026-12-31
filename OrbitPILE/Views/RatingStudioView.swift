@@ -173,7 +173,7 @@ struct RatingStudioView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    // Category header — letter stamp inline beside title, zero eyebrow above
+                    // Category header with letter stamp inline beside the title
                     HStack(alignment: .center, spacing: 14) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -344,7 +344,7 @@ struct RatingStudioView: View {
 
                         Text(
                             currentValue.map { guide.anchor(for: $0) }
-                                ?? "Drag your finger across the 1–10 tiles below—each number shows a real example so you never have to guess."
+                                ?? "Slide or tap a number from 1 to 10 below to see what each score feels like."
                         )
                         .font(.body.weight(currentValue != nil ? .medium : .regular))
                         .foregroundStyle(currentValue != nil ? ZineTheme.ink : ZineTheme.secondaryInk)
