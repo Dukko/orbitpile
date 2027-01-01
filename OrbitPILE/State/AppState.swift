@@ -36,6 +36,8 @@ final class AppState {
     var activeRatingItem: ReadingHistoryItem?
     var activeRatingMediaItem: MediaItem?
     var statusBanner: String?
+    var bookOrbitStatusMessage: String?
+    var refractStatusMessage: String?
 
     let modules: [any RatingModulePlugin]
     var enabledModuleIDs: [String]
@@ -471,6 +473,7 @@ final class AppState {
     // MARK: - Live Server Auth
 
     func connectWithAPIKey(rawURL: String, apiKey: String) async throws {
+        bookOrbitStatusMessage = nil
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             throw BookOrbitError.unauthorized
@@ -494,13 +497,16 @@ final class AppState {
         persistConnectionInfo(storedInfo)
         liveClient = client
         connectionMode = .live(storedInfo)
-        statusBanner = info.supportsCawpileRatings
-            ? "Connected to BookOrbit."
-            : "Connected, though this server doesn't report cawpile-ratings yet."
         await loadBooks()
+        let count = items.count
+        let noun = count == 1 ? "book" : "books"
+        bookOrbitStatusMessage = info.supportsCawpileRatings
+            ? "Connected to BookOrbit (\(count) \(noun) loaded)."
+            : "Connected (\(count) \(noun) loaded), though this server doesn't report cawpile-ratings yet."
     }
 
     func connectWithLogin(rawURL: String, username: String, password: String) async throws {
+        bookOrbitStatusMessage = nil
         let baseURL = try BookOrbitClient.normalizeBaseURL(rawURL)
         let loginResponse = try await BookOrbitClient.login(baseURL: baseURL, username: username, password: password)
         let auth = BookOrbitAuthMethod.bearer(accessToken: loginResponse.accessToken, refreshToken: loginResponse.refreshToken)
@@ -523,8 +529,12 @@ final class AppState {
         persistConnectionInfo(storedInfo)
         liveClient = client
         connectionMode = .live(storedInfo)
-        statusBanner = "Signed in to BookOrbit."
         await loadBooks()
+        let count = items.count
+        let noun = count == 1 ? "book" : "books"
+        bookOrbitStatusMessage = info.supportsCawpileRatings
+            ? "Signed in to BookOrbit as \(username) (\(count) \(noun) loaded)."
+            : "Signed in as \(username) (\(count) \(noun) loaded), though this server doesn't report cawpile-ratings yet."
     }
 
     func disconnectToDemo() {
@@ -533,7 +543,7 @@ final class AppState {
         keychain.delete(forKey: KeychainKeys.refreshToken)
         defaults.removeObject(forKey: DefaultsKey.connectionInfo)
         activateDemo(resetSeedDraft: false)
-        statusBanner = "Switched back to Demo Library."
+        bookOrbitStatusMessage = "Switched back to Demo Library."
     }
 
     private func persistConnectionInfo(_ info: ServerConnectionInfo) {
@@ -562,6 +572,7 @@ final class AppState {
     }
 
     func connectRefract(apiKey: String, rawBaseURL: String = "https://getrefract.app") async throws {
+        refractStatusMessage = nil
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { throw RefractError.emptyKey }
 
@@ -582,10 +593,12 @@ final class AppState {
         refractClient = client
         refractConnection = info
         refractErrorMessage = nil
-        statusBanner = info.canWriteRatings
-            ? "Connected to Refract as \(info.accountLabel)."
-            : "Connected to Refract, though this key is missing ratings:write."
         await loadRefractModules()
+        let movieCount = items(for: MoviesModulePlugin.moduleID).count
+        let gameCount = items(for: VideoGamesModulePlugin.moduleID).count
+        refractStatusMessage = info.canWriteRatings
+            ? "Connected to Refract as \(info.accountLabel) (\(movieCount) movies, \(gameCount) games)."
+            : "Connected to Refract as \(info.accountLabel), though this key is missing ratings:write."
     }
 
     func disconnectRefract() {
@@ -596,7 +609,7 @@ final class AppState {
         refractErrorMessage = nil
         ensureLocalModuleLoaded(MoviesModulePlugin.moduleID)
         ensureLocalModuleLoaded(VideoGamesModulePlugin.moduleID)
-        statusBanner = "Disconnected from Refract. Movies and Games are using local libraries."
+        refractStatusMessage = "Disconnected from Refract. Movies and Games are using local libraries."
     }
 
     func loadRefractModules() async {

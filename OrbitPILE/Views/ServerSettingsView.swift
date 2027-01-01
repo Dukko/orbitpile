@@ -114,6 +114,10 @@ struct ServerSettingsView: View {
                                 .foregroundStyle(ZineTheme.coral)
                         }
 
+                        if let notice = appState.bookOrbitStatusMessage {
+                            inlineSuccessBanner(notice)
+                        }
+
                         Button {
                             Task { await connect() }
                         } label: {
@@ -255,9 +259,24 @@ struct ServerSettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private func inlineSuccessBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(ZineTheme.teal)
+            Text(message)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(ZineTheme.teal)
+        }
+        .padding(.vertical, 2)
+    }
+
     private var refractSection: some View {
         Section {
             if let info = appState.refractConnection {
+                if let notice = appState.refractStatusMessage {
+                    inlineSuccessBanner(notice)
+                }
                 LabeledContent("Mode", value: "Refract Live")
                 LabeledContent("Account", value: info.accountLabel)
                 HStack {
@@ -288,6 +307,10 @@ struct ServerSettingsView: View {
                         .foregroundStyle(ZineTheme.coral)
                 }
 
+                if let notice = appState.refractStatusMessage {
+                    inlineSuccessBanner(notice)
+                }
+
                 Button {
                     Task { await connectRefract() }
                 } label: {
@@ -314,6 +337,7 @@ struct ServerSettingsView: View {
     private func connectRefract() async {
         isConnectingRefract = true
         refractFormError = nil
+        appState.refractStatusMessage = nil
         defer { isConnectingRefract = false }
 
         do {
@@ -327,6 +351,7 @@ struct ServerSettingsView: View {
     private func connect() async {
         isConnecting = true
         errorMessage = nil
+        appState.bookOrbitStatusMessage = nil
         defer { isConnecting = false }
 
         do {

@@ -15,6 +15,10 @@ interface ServerViewProps {
   refractConnection: RefractConnectionSettings | null;
   prefs: UserPrefs;
   banner: string | null;
+  bookOrbitNotice: string | null;
+  refractNotice: string | null;
+  onClearBookOrbitNotice: () => void;
+  onClearRefractNotice: () => void;
   onToggleModule: (id: RatingModuleId, enabled: boolean) => void;
   onConnectApiKey: (url: string, apiKey: string) => Promise<void>;
   onConnectLogin: (url: string, username: string, password: string) => Promise<void>;
@@ -37,6 +41,10 @@ export const ServerView: React.FC<ServerViewProps> = ({
   refractConnection,
   prefs,
   banner,
+  bookOrbitNotice,
+  refractNotice,
+  onClearBookOrbitNotice,
+  onClearRefractNotice,
   onToggleModule,
   onConnectApiKey,
   onConnectLogin,
@@ -70,6 +78,7 @@ export const ServerView: React.FC<ServerViewProps> = ({
     e.preventDefault();
     setBusy(true);
     setError(null);
+    onClearBookOrbitNotice();
     const targetUrl = lockedUrl ?? urlInput;
     try {
       if (serverConfig.serverHasApiKey && targetUrl === serverConfig.defaultServerUrl && authMode === 'apiKey' && !apiKey.trim()) {
@@ -92,6 +101,7 @@ export const ServerView: React.FC<ServerViewProps> = ({
     e.preventDefault();
     setRefractBusy(true);
     setRefractError(null);
+    onClearRefractNotice();
     try {
       const useServerKey = Boolean(serverConfig.serverHasRefractKey && !refractKey.trim());
       await onConnectRefract(refractKey, useServerKey);
@@ -227,7 +237,8 @@ export const ServerView: React.FC<ServerViewProps> = ({
                 <label htmlFor="bo-url">BookOrbit Server URL</label>
                 <input
                   id="bo-url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   placeholder="https://books.example.com"
                   value={lockedUrl ?? urlInput}
                   disabled={Boolean(lockedUrl)}
@@ -303,6 +314,13 @@ export const ServerView: React.FC<ServerViewProps> = ({
                 </div>
               )}
 
+              {bookOrbitNotice && (
+                <div className="banner success" role="status">
+                  <SealCheckIcon size={18} />
+                  <span>{bookOrbitNotice}</span>
+                </div>
+              )}
+
               <button type="submit" className="btn-primary" disabled={busy}>
                 {busy ? 'Connecting...' : 'Test & Connect'}
               </button>
@@ -321,6 +339,12 @@ export const ServerView: React.FC<ServerViewProps> = ({
           </div>
           {refractConnection ? (
             <div className="zine-card" style={{ padding: '4px 14px' }}>
+              {refractNotice && (
+                <div className="banner success" role="status" style={{ marginTop: 10, marginBottom: 4 }}>
+                  <SealCheckIcon size={18} />
+                  <span>{refractNotice}</span>
+                </div>
+              )}
               <div className="info-row">
                 <span>Mode</span>
                 <strong>Refract Live</strong>
@@ -366,6 +390,12 @@ export const ServerView: React.FC<ServerViewProps> = ({
                 <div className="banner error" role="alert">
                   <AlertIcon />
                   <span>{refractError}</span>
+                </div>
+              )}
+              {refractNotice && (
+                <div className="banner success" role="status">
+                  <SealCheckIcon size={18} />
+                  <span>{refractNotice}</span>
                 </div>
               )}
               <button type="submit" className="btn-primary" disabled={refractBusy}>

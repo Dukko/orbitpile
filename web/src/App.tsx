@@ -105,6 +105,8 @@ export function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [refractError, setRefractError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [bookOrbitNotice, setBookOrbitNotice] = useState<string | null>(null);
+  const [refractNotice, setRefractNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -135,18 +137,23 @@ export function App() {
     }
   }, []);
 
-  const loadLiveBooks = useCallback(async (conn: ConnectionSettings) => {
+  const loadLiveBooks = useCallback(async (conn: ConnectionSettings): Promise<number> => {
     setErrorMessage(null);
     try {
       const page = await fetchReadingHistory(conn);
       setBooks(page.items);
+      return page.items.length;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to load reading history.');
+      return 0;
     }
   }, []);
 
   const loadRefractLibraries = useCallback(
-    async (conn: RefractConnectionSettings, breakdowns: Record<string, ModuleRating>) => {
+    async (
+      conn: RefractConnectionSettings,
+      breakdowns: Record<string, ModuleRating>
+    ): Promise<{ movies: number; games: number }> => {
       setRefractError(null);
       try {
         const [movies, games] = await Promise.all([
@@ -157,8 +164,10 @@ export function App() {
           const next = { ...prev, movies, games };
           return next;
         });
+        return { movies: movies.length, games: games.length };
       } catch (err) {
         setRefractError(err instanceof Error ? err.message : 'Unable to load Refract library.');
+        return { movies: 0, games: 0 };
       }
     },
     []
@@ -569,6 +578,7 @@ export function App() {
   };
 
   const establishConnection = async (base: Omit<ConnectionSettings, 'supportsCawpile' | 'serverVersion'>, okMessage: string) => {
+    setBookOrbitNotice(null);
     const info = await fetchAppInfo(base);
     await fetchReadingHistory(base, 1);
     const ready: ConnectionSettings = {
@@ -578,11 +588,18 @@ export function App() {
     };
     setConnection(ready);
     saveConnection(ready);
-    setBanner(ready.supportsCawpile ? okMessage : "Connected, though this server doesn't report cawpile-ratings yet.");
-    await loadLiveBooks(ready);
+    const loadedCount = await loadLiveBooks(ready);
+    const noun = loadedCount === 1 ? 'book' : 'books';
+    const cleanOk = okMessage.replace(/\.+$/, '');
+    setBookOrbitNotice(
+      ready.supportsCawpile
+        ? `${cleanOk} (${loadedCount} ${noun} loaded).`
+        : `Connected (${loadedCount} ${noun} loaded), though this server doesn't report cawpile-ratings yet.`
+    );
   };
 
   const handleConnectRefract = async (apiKey: string, useServerKey: boolean) => {
+    setRefractNotice(null);
     const auth: Pick<RefractConnectionSettings, 'authKind' | 'token'> = useServerKey
       ? { authKind: 'serverKey', token: '' }
       : { authKind: 'apiKey', token: apiKey.trim() };
@@ -596,12 +613,12 @@ export function App() {
     setRefractConnection(conn);
     saveRefractConnection(conn);
     const label = me.username ? `@${me.username}` : me.display_name || 'Refract';
-    setBanner(
+    const counts = await loadRefractLibraries(conn, refractBreakdowns);
+    setRefractNotice(
       conn.scopes.includes('ratings:write')
-        ? `Connected to Refract as ${label}.`
-        : 'Connected to Refract, though this key is missing ratings:write.'
+        ? `Connected to Refract as ${label} (${counts.movies} movies, ${counts.games} games).`
+        : `Connected to Refract as ${label}, though this key is missing ratings:write.`
     );
-    await loadRefractLibraries(conn, refractBreakdowns);
   };
 
   const nextItemAfterCurrent = activeRatingItem
@@ -707,25 +724,29 @@ export function App() {
             refractConnection={refractConnection}
             prefs={prefs}
             banner={banner}
+            bookOrbitNotice={bookOrbitNotice}
+            refractNotice={refractNotice}
+            onClearBookOrbitNotice={() => setBookOrbitNotice(null)}
+            onClearRefractNotice={() => setRefractNotice(null)}
             onToggleModule={handleToggleModule}
             onConnectApiKey={(url, key) =>
-              establishConnection({ serverUrl: url, authKind: 'apiKey', token: key.trim() }, 'Connected to BookOrbit.')
+              establishConnection({ serverUrl: url, authKind: 'apiKey', token: key.trim() }, 'Connected to BookOrbit')
             }
             onConnectServerKey={(url) =>
-              establishConnection({ serverUrl: url, authKind: 'serverKey', token: '' }, 'Connected using server API key.')
+              establishConnection({ serverUrl: url, authKind: 'serverKey', token: '' }, 'Connected using server API key')
             }
             onConnectLogin={async (url, user, pass) => {
               const res = await loginWithPassword(url, user, pass);
               await establishConnection(
                 { serverUrl: url, authKind: 'bearer', token: res.accessToken, username: user },
-                'Signed in to BookOrbit.'
+                `Signed in to BookOrbit as ${user}`
               );
             }}
             onDisconnect={() => {
               setConnection(null);
               saveConnection(null);
               setErrorMessage(null);
-              setBanner('Switched back to Demo Library.');
+              setBookOrbitNotice('Switched back to Demo Library.');
               setBooks(createDemoBooks());
             }}
             onResetDemo={() => {
@@ -749,7 +770,7 @@ export function App() {
               setLocalModuleItems(savedLocal);
               ensureLocalModuleSeeded('movies');
               ensureLocalModuleSeeded('games');
-              setBanner('Disconnected from Refract. Movies and Games are using local libraries.');
+              setRefractNotice('Disconnected from Refract. Movies and Games are using local libraries.');
             }}
             onResetLocalModule={(id) => {
               const mod = getModule(id);
