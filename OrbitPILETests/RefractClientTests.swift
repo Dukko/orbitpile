@@ -349,6 +349,56 @@ final class RefractClientTests: XCTestCase {
         XCTAssertEqual(state.items(for: "games").map(\.id), ["refract-game-2"])
     }
 
+    func testCancelledRequestThrowsCancellationErrorAndMoviesPaginate() async throws {
+        RefractMockProtocol.handler = { _ in
+            throw URLError(.cancelled)
+        }
+        let cancelledClient = RefractClient(apiKey: "rfk_test_123", session: makeSession())
+        do {
+            _ = try await cancelledClient.testConnection()
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+
+        var movieCursors: [String?] = []
+        RefractMockProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            let components = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)
+            let ok: (String) -> (HTTPURLResponse, Data) = { json in
+                (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(json.utf8))
+            }
+            if path == "/v1/library" {
+                let cursor = components?.queryItems?.first(where: { $0.name == "cursor" })?.value
+                movieCursors.append(cursor)
+                if cursor == nil {
+                    return ok("""
+                    {
+                      "data": [{ "type": "movie", "is_anime": false, "ids": { "refract": "m1", "tmdb": 1, "imdb": "tt001", "tvdb": null }, "title": "First", "original_title": "First", "year": 2025, "status": "completed", "updated_at": "2026-12-01T00:00:00Z" }],
+                      "next_cursor": "mov-p2",
+                      "has_more": true
+                    }
+                    """)
+                }
+                return ok("""
+                {
+                  "data": [{ "type": "movie", "is_anime": false, "ids": { "refract": "m2", "tmdb": 2, "imdb": "tt002", "tvdb": null }, "title": "Second", "original_title": "Second", "year": 2026, "status": "completed", "updated_at": "2026-12-02T00:00:00Z" }],
+                  "next_cursor": null,
+                  "has_more": false
+                }
+                """)
+            }
+            return ok(#"{"data":[],"next_cursor":null,"has_more":false}"#)
+        }
+
+        let pagedClient = RefractClient(apiKey: "rfk_test_123", session: makeSession())
+        let movies = try await pagedClient.fetchCompletedMovies()
+        XCTAssertEqual(movieCursors, [nil, "mov-p2"])
+        XCTAssertEqual(movies.map(\.refractID), ["m1", "m2"])
+    }
+
     func testProblemErrors401And403() async {
         RefractMockProtocol.handler = { req in
             let resp = HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!

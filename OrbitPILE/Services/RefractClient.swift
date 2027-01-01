@@ -345,43 +345,74 @@ final class RefractClient: Sendable {
     }
 
     func fetchCompletedMovies(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
-        let libraryPage: RefractLibraryPage = try await getJSON(
-            path: "/v1/library",
-            query: [
+        var allMovies: [RefractLibraryItem] = []
+        var cursor: String?
+        for _ in 0..<15 {
+            var query = [
                 URLQueryItem(name: "type", value: "movie"),
                 URLQueryItem(name: "status", value: "completed"),
                 URLQueryItem(name: "limit", value: "200"),
             ]
-        )
+            if let cursor, !cursor.isEmpty {
+                query.append(URLQueryItem(name: "cursor", value: cursor))
+            }
+            let page: RefractLibraryPage = try await getJSON(path: "/v1/library", query: query)
+            allMovies.append(contentsOf: page.data)
+            if page.hasMore, let next = page.nextCursor, !next.isEmpty {
+                cursor = next
+            } else {
+                break
+            }
+        }
 
         var watchedDates: [String: String] = [:]
-        if let historyPage: RefractMoviePlayPage = try? await getJSON(
-            path: "/v1/history/movies",
-            query: [URLQueryItem(name: "limit", value: "200")]
-        ) {
-            for play in historyPage.data {
+        var historyCursor: String?
+        for _ in 0..<10 {
+            var query = [URLQueryItem(name: "limit", value: "200")]
+            if let historyCursor, !historyCursor.isEmpty {
+                query.append(URLQueryItem(name: "cursor", value: historyCursor))
+            }
+            guard let page: RefractMoviePlayPage = try? await getJSON(path: "/v1/history/movies", query: query) else {
+                break
+            }
+            for play in page.data {
                 if watchedDates[play.movie.ids.refract] == nil, let local = play.watchedAt?.local {
                     watchedDates[play.movie.ids.refract] = String(local.prefix(10))
                 }
             }
+            if page.hasMore, let next = page.nextCursor, !next.isEmpty {
+                historyCursor = next
+            } else {
+                break
+            }
         }
 
         var remoteRatings: [String: Int] = [:]
-        if let ratingPage: RefractRatingPage = try? await getJSON(
-            path: "/v1/ratings",
-            query: [
+        var ratingCursor: String?
+        for _ in 0..<10 {
+            var query = [
                 URLQueryItem(name: "target", value: "movie"),
                 URLQueryItem(name: "limit", value: "200"),
             ]
-        ) {
-            for item in ratingPage.data {
+            if let ratingCursor, !ratingCursor.isEmpty {
+                query.append(URLQueryItem(name: "cursor", value: ratingCursor))
+            }
+            guard let page: RefractRatingPage = try? await getJSON(path: "/v1/ratings", query: query) else {
+                break
+            }
+            for item in page.data {
                 if let workID = item.work?.ids.refract {
                     remoteRatings[workID] = item.value
                 }
             }
+            if page.hasMore, let next = page.nextCursor, !next.isEmpty {
+                ratingCursor = next
+            } else {
+                break
+            }
         }
 
-        return libraryPage.data.map { entry in
+        return allMovies.map { entry in
             let refractID = entry.ids.refract
             let remoteValue = remoteRatings[refractID]
             let remoteStars = remoteValue.map { RatingEngine.stars(fromRefractValue: $0) }
@@ -616,6 +647,10 @@ final class RefractClient: Sendable {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw RefractError.network(error.localizedDescription)
         }

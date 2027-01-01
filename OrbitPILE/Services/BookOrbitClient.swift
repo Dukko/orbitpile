@@ -242,6 +242,10 @@ final class BookOrbitClient: @unchecked Sendable {
             return (data, http)
         } catch let error as BookOrbitError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw BookOrbitError.networkError(error.localizedDescription)
         }

@@ -495,12 +495,17 @@ final class AppState {
         defer { isLoading = false }
 
         do {
-            let page = try await client.fetchReadingHistory(offset: 0, limit: 150)
+            // Detach from SwiftUI .refreshable cancellation so layout settles do not abort in-flight loads.
+            let page = try await Task { try await client.fetchReadingHistory(offset: 0, limit: 150) }.value
             let syncedAt = Date()
             items = page.items
             bookOrbitLastSyncedAt = syncedAt
             liveCache.saveBookOrbit(items: page.items, baseURL: client.config.baseURL.absoluteString, syncedAt: syncedAt)
             syncBooksModuleState()
+        } catch is CancellationError {
+            return
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -678,9 +683,11 @@ final class AppState {
 
         let saved = breakdownStore.loadAll()
         do {
-            async let movies = client.fetchCompletedMovies(savedBreakdowns: saved)
-            async let games = client.fetchRecentlyPlayedGames(savedBreakdowns: saved)
-            let (loadedMovies, loadedGames) = try await (movies, games)
+            let (loadedMovies, loadedGames) = try await Task {
+                async let movies = client.fetchCompletedMovies(savedBreakdowns: saved)
+                async let games = client.fetchRecentlyPlayedGames(savedBreakdowns: saved)
+                return try await (movies, games)
+            }.value
             let syncedAt = Date()
             moduleItems[MoviesModulePlugin.moduleID] = loadedMovies
             moduleItems[VideoGamesModulePlugin.moduleID] = loadedGames
@@ -691,6 +698,10 @@ final class AppState {
                 username: refractConnection?.username,
                 syncedAt: syncedAt
             )
+        } catch is CancellationError {
+            return
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return
         } catch {
             refractErrorMessage = error.localizedDescription
         }

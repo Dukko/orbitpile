@@ -9,6 +9,7 @@ actor MediaArtworkLoader {
     private let lookupFileURL: URL
     private let memoryCache = NSCache<NSString, UIImage>()
     private var gameURLCache: [String: String] = [:]
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private var lookupLoaded = false
 
     init(directoryURL: URL? = nil) {
@@ -40,10 +41,19 @@ actor MediaArtworkLoader {
         if let cached = cachedImage(for: cacheKey) {
             return cached
         }
+        if let existing = inFlight[cacheKey] {
+            return await existing.value
+        }
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        return await fetchAndStore(request: request, key: cacheKey)
+        let task = Task<UIImage?, Never> {
+            await self.fetchAndStore(request: request, key: cacheKey)
+        }
+        inFlight[cacheKey] = task
+        let image = await task.value
+        inFlight[cacheKey] = nil
+        return image
     }
 
     func loadMediaCover(for item: MediaItem) async -> UIImage? {
@@ -83,9 +93,28 @@ actor MediaArtworkLoader {
             return await loadCachedOrFetch(urlString: cachedURL, cacheKey: cachedURL)
         }
 
-        guard let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let searchURL = URL(string: "https://store.steampowered.com/api/storesearch/?term=\(encoded)&l=english&cc=US")
-        else {
+        let flightKey = "steam|\(normalizedKey)"
+        if let existing = inFlight[flightKey] {
+            return await existing.value
+        }
+
+        let task = Task<UIImage?, Never> {
+            await self.resolveAndCacheSteamCover(title: title, normalizedKey: normalizedKey)
+        }
+        inFlight[flightKey] = task
+        let image = await task.value
+        inFlight[flightKey] = nil
+        return image
+    }
+
+    private func resolveAndCacheSteamCover(title: String, normalizedKey: String) async -> UIImage? {
+        var components = URLComponents(string: "https://store.steampowered.com/api/storesearch/")
+        components?.queryItems = [
+            URLQueryItem(name: "term", value: title),
+            URLQueryItem(name: "l", value: "english"),
+            URLQueryItem(name: "cc", value: "US"),
+        ]
+        guard let searchURL = components?.url else {
             return nil
         }
 
@@ -95,9 +124,15 @@ actor MediaArtworkLoader {
         guard let (data, response) = try? await URLSession.shared.data(for: searchRequest),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
-              let decoded = try? JSONDecoder().decode(SteamSearchResponse.self, from: data),
-              !decoded.items.isEmpty
+              let decoded = try? JSONDecoder().decode(SteamSearchResponse.self, from: data)
         else {
+            // Do not negative-cache transient network/offline failures.
+            return nil
+        }
+
+        guard !decoded.items.isEmpty else {
+            gameURLCache[normalizedKey] = ""
+            persistLookup()
             return nil
         }
 

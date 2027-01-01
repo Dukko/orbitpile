@@ -9,6 +9,7 @@ struct MediaCoverView: View {
     var cornerRadius: CGFloat = 8
 
     @State private var loadedImage: UIImage?
+    @State private var loadedItemID: String?
 
     var body: some View {
         if let bookItem = item.bookOrbitItem {
@@ -21,7 +22,7 @@ struct MediaCoverView: View {
             )
         } else {
             Group {
-                if let image = loadedImage {
+                if loadedItemID == item.id, let image = loadedImage {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -37,7 +38,11 @@ struct MediaCoverView: View {
             )
             .accessibilityHidden(true)
             .task(id: "\(item.id)-\(item.coverImageURL ?? "")") {
-                loadedImage = await MediaArtworkLoader.shared.loadMediaCover(for: item)
+                let currentID = item.id
+                let image = await MediaArtworkLoader.shared.loadMediaCover(for: item)
+                guard !Task.isCancelled else { return }
+                loadedItemID = currentID
+                loadedImage = image
             }
         }
     }
