@@ -34,11 +34,15 @@ import {
   type RefractConnectionSettings,
 } from './lib/refractApi';
 import {
+  clearBookOrbitCache,
+  clearRefractCache,
   hasSeededDemo,
+  isCacheFresh,
   loadActiveModule,
   loadConnection,
   loadDrafts,
   loadEnabledModules,
+  loadLiveCache,
   loadLocalModuleItems,
   loadModuleDrafts,
   loadPrefs,
@@ -50,6 +54,7 @@ import {
   saveConnection,
   saveDrafts,
   saveEnabledModules,
+  saveLiveCache,
   saveLocalModuleItems,
   saveModuleDrafts,
   savePrefs,
@@ -90,11 +95,35 @@ export function App() {
   const [activeModuleId, setActiveModuleId] = useState<RatingModuleId>(() => loadActiveModule(loadEnabledModules()));
 
   const [connection, setConnection] = useState<ConnectionSettings | null>(() => loadConnection());
-  const [books, setBooks] = useState<ReadingHistoryItem[]>([]);
+  const [books, setBooks] = useState<ReadingHistoryItem[]>(() => {
+    const conn = loadConnection();
+    const cache = loadLiveCache();
+    if (conn && cache.bookOrbitServerUrl === conn.serverUrl && cache.bookOrbitItems) {
+      return cache.bookOrbitItems;
+    }
+    return [];
+  });
+  const [bookOrbitSyncedAt, setBookOrbitSyncedAt] = useState<string | null>(() => {
+    const conn = loadConnection();
+    const cache = loadLiveCache();
+    return conn && cache.bookOrbitServerUrl === conn.serverUrl ? cache.bookOrbitSyncedAt ?? null : null;
+  });
   const [bookDrafts, setBookDrafts] = useState<Record<number, CawpileDraft>>(() => loadDrafts());
 
   const [refractConnection, setRefractConnection] = useState<RefractConnectionSettings | null>(() => loadRefractConnection());
   const [refractBreakdowns, setRefractBreakdowns] = useState<Record<string, ModuleRating>>(() => loadRefractBreakdowns());
+  const [refractModuleItems, setRefractModuleItems] = useState<{ movies: MediaItem[]; games: MediaItem[] } | null>(() => {
+    if (!loadRefractConnection()) return null;
+    const cache = loadLiveCache();
+    if (cache.refractSyncedAt) {
+      return { movies: cache.refractMovies ?? [], games: cache.refractGames ?? [] };
+    }
+    return { movies: [], games: [] };
+  });
+  const [refractSyncedAt, setRefractSyncedAt] = useState<string | null>(() => {
+    if (!loadRefractConnection()) return null;
+    return loadLiveCache().refractSyncedAt ?? null;
+  });
   const [localModuleItems, setLocalModuleItems] = useState<Partial<Record<RatingModuleId, MediaItem[]>>>(() => loadLocalModuleItems());
   const [moduleDrafts, setModuleDrafts] = useState<Record<string, ModuleDraft>>(() => loadModuleDrafts());
 
@@ -141,7 +170,14 @@ export function App() {
     setErrorMessage(null);
     try {
       const page = await fetchReadingHistory(conn);
+      const syncedAt = new Date().toISOString();
       setBooks(page.items);
+      setBookOrbitSyncedAt(syncedAt);
+      saveLiveCache({
+        bookOrbitServerUrl: conn.serverUrl,
+        bookOrbitItems: page.items,
+        bookOrbitSyncedAt: syncedAt,
+      });
       return page.items.length;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to load reading history.');
@@ -160,9 +196,14 @@ export function App() {
           fetchRefractMovies(conn, breakdowns),
           fetchRefractGames(conn, breakdowns),
         ]);
-        setLocalModuleItems((prev) => {
-          const next = { ...prev, movies, games };
-          return next;
+        const syncedAt = new Date().toISOString();
+        setRefractModuleItems({ movies, games });
+        setRefractSyncedAt(syncedAt);
+        saveLiveCache({
+          refractUsername: conn.username ?? null,
+          refractMovies: movies,
+          refractGames: games,
+          refractSyncedAt: syncedAt,
         });
         return { movies: movies.length, games: games.length };
       } catch (err) {
@@ -180,13 +221,16 @@ export function App() {
     if (paramTab === 'history' || paramTab === 'server' || paramTab === 'toRate') {
       setTab(paramTab);
     }
+    const hasSavedRefract = Boolean(loadRefractConnection());
     if (params.get('modules') === 'all') {
       const allIds: RatingModuleId[] = ['books', 'movies', 'games'];
       setEnabledModuleIds(allIds);
       saveEnabledModules(allIds);
-      ensureLocalModuleSeeded('movies');
-      ensureLocalModuleSeeded('games');
-    } else {
+      if (!hasSavedRefract) {
+        ensureLocalModuleSeeded('movies');
+        ensureLocalModuleSeeded('games');
+      }
+    } else if (!hasSavedRefract) {
       const initialEnabled = loadEnabledModules();
       if (initialEnabled.includes('movies')) ensureLocalModuleSeeded('movies');
       if (initialEnabled.includes('games')) ensureLocalModuleSeeded('games');
@@ -200,7 +244,7 @@ export function App() {
         saveEnabledModules(next);
         return next;
       });
-      if (targetMod !== 'books') ensureLocalModuleSeeded(targetMod);
+      if (targetMod !== 'books' && !hasSavedRefract) ensureLocalModuleSeeded(targetMod);
       setActiveModuleId(targetMod);
       saveActiveModule(targetMod);
     }
@@ -224,10 +268,17 @@ export function App() {
       const cfg = await fetchServerConfig();
       setServerConfig(cfg);
 
+      const cache = loadLiveCache();
       const savedRefract = loadRefractConnection();
       if (savedRefract) {
         setRefractConnection(savedRefract);
-        await loadRefractLibraries(savedRefract, loadRefractBreakdowns());
+        if (cache.refractSyncedAt) {
+          setRefractModuleItems({ movies: cache.refractMovies ?? [], games: cache.refractGames ?? [] });
+          setRefractSyncedAt(cache.refractSyncedAt);
+        }
+        if (!isCacheFresh(cache.refractSyncedAt)) {
+          await loadRefractLibraries(savedRefract, loadRefractBreakdowns());
+        }
       } else if (cfg.serverHasRefractKey && (loadEnabledModules().includes('movies') || loadEnabledModules().includes('games'))) {
         try {
           const me = await fetchRefractMe({ authKind: 'serverKey', token: '' });
@@ -249,7 +300,17 @@ export function App() {
       const savedConn = loadConnection();
       if (savedConn) {
         setConnection(savedConn);
-        await loadLiveBooks(savedConn);
+        const hasValidBookCache =
+          cache.bookOrbitServerUrl === savedConn.serverUrl &&
+          Boolean(cache.bookOrbitSyncedAt) &&
+          Array.isArray(cache.bookOrbitItems);
+        if (hasValidBookCache) {
+          setBooks(cache.bookOrbitItems!);
+          setBookOrbitSyncedAt(cache.bookOrbitSyncedAt!);
+        }
+        if (!hasValidBookCache || !isCacheFresh(cache.bookOrbitSyncedAt)) {
+          await loadLiveBooks(savedConn);
+        }
         return;
       }
 
@@ -283,10 +344,10 @@ export function App() {
   const allItemsByModule: Record<RatingModuleId, MediaItem[]> = useMemo(
     () => ({
       books: books.map(mediaItemFromBook),
-      movies: localModuleItems.movies ?? [],
-      games: localModuleItems.games ?? [],
+      movies: refractConnection && refractModuleItems ? refractModuleItems.movies : localModuleItems.movies ?? [],
+      games: refractConnection && refractModuleItems ? refractModuleItems.games : localModuleItems.games ?? [],
     }),
-    [books, localModuleItems]
+    [books, localModuleItems, refractConnection, refractModuleItems]
   );
 
   const mergedDrafts: Record<string, ModuleDraft> = useMemo(() => {
@@ -431,8 +492,8 @@ export function App() {
       const variant: CawpileVariant = variantId === 'nonfiction' ? 'nonfiction' : 'fiction';
       if (connection) {
         const res = await saveCawpileRating(connection, bookItem.id, bookItem.bookId, { variant, scores });
-        setBooks((prev) =>
-          prev.map((row) =>
+        setBooks((prev) => {
+          const next = prev.map((row) =>
             row.id === bookItem.id
               ? {
                   ...row,
@@ -441,8 +502,14 @@ export function App() {
                   ratingExact: res.ratingExact ?? (Number.isInteger(stars) ? null : stars),
                 }
               : row
-          )
-        );
+          );
+          saveLiveCache({
+            bookOrbitServerUrl: connection.serverUrl,
+            bookOrbitItems: next,
+            bookOrbitSyncedAt: bookOrbitSyncedAt ?? new Date().toISOString(),
+          });
+          return next;
+        });
       } else {
         setBooks((prev) =>
           prev.map((row) =>
@@ -479,12 +546,23 @@ export function App() {
       };
       setRefractBreakdowns(nextBreakdowns);
       saveRefractBreakdowns(nextBreakdowns);
-      setLocalModuleItems((prev) => ({
-        ...prev,
-        [item.moduleId]: (prev[item.moduleId] ?? []).map((row) =>
-          row.id === item.id ? { ...row, rating: modRating, existingStars: starsFromRefractValue(value) } : row
-        ),
-      }));
+      setRefractModuleItems((prev) => {
+        const base = prev ?? { movies: [], games: [] };
+        const key: 'movies' | 'games' = item.moduleId === 'movies' ? 'movies' : 'games';
+        const next = {
+          ...base,
+          [key]: base[key].map((row) =>
+            row.id === item.id ? { ...row, rating: modRating, existingStars: starsFromRefractValue(value) } : row
+          ),
+        };
+        saveLiveCache({
+          refractUsername: refractConnection.username ?? null,
+          refractMovies: next.movies,
+          refractGames: next.games,
+          refractSyncedAt: refractSyncedAt ?? new Date().toISOString(),
+        });
+        return next;
+      });
       clearDraftForItem(item);
       return;
     }
@@ -506,7 +584,17 @@ export function App() {
     if (item.moduleId === 'books' && item.bookOrbitItem) {
       const bookItem = item.bookOrbitItem;
       if (connection) await deleteCawpileRating(connection, bookItem.id);
-      setBooks((prev) => prev.map((row) => (row.id === bookItem.id ? { ...row, cawpile: null } : row)));
+      setBooks((prev) => {
+        const next = prev.map((row) => (row.id === bookItem.id ? { ...row, cawpile: null } : row));
+        if (connection) {
+          saveLiveCache({
+            bookOrbitServerUrl: connection.serverUrl,
+            bookOrbitItems: next,
+            bookOrbitSyncedAt: bookOrbitSyncedAt ?? new Date().toISOString(),
+          });
+        }
+        return next;
+      });
       clearDraftForItem(item);
       return;
     }
@@ -518,12 +606,23 @@ export function App() {
       delete nextBreakdowns[key];
       setRefractBreakdowns(nextBreakdowns);
       saveRefractBreakdowns(nextBreakdowns);
-      setLocalModuleItems((prev) => ({
-        ...prev,
-        [item.moduleId]: (prev[item.moduleId] ?? []).map((row) =>
-          row.id === item.id ? { ...row, rating: null, existingStars: null } : row
-        ),
-      }));
+      setRefractModuleItems((prev) => {
+        const base = prev ?? { movies: [], games: [] };
+        const modKey: 'movies' | 'games' = item.moduleId === 'movies' ? 'movies' : 'games';
+        const next = {
+          ...base,
+          [modKey]: base[modKey].map((row) =>
+            row.id === item.id ? { ...row, rating: null, existingStars: null } : row
+          ),
+        };
+        saveLiveCache({
+          refractUsername: refractConnection.username ?? null,
+          refractMovies: next.movies,
+          refractGames: next.games,
+          refractSyncedAt: refractSyncedAt ?? new Date().toISOString(),
+        });
+        return next;
+      });
       clearDraftForItem(item);
       return;
     }
@@ -722,12 +821,17 @@ export function App() {
             serverConfig={serverConfig}
             connection={connection}
             refractConnection={refractConnection}
+            bookOrbitSyncedAt={bookOrbitSyncedAt}
+            refractSyncedAt={refractSyncedAt}
             prefs={prefs}
             banner={banner}
             bookOrbitNotice={bookOrbitNotice}
             refractNotice={refractNotice}
             onClearBookOrbitNotice={() => setBookOrbitNotice(null)}
             onClearRefractNotice={() => setRefractNotice(null)}
+            onRefreshBooks={async () => {
+              if (connection) await loadLiveBooks(connection);
+            }}
             onToggleModule={handleToggleModule}
             onConnectApiKey={(url, key) =>
               establishConnection({ serverUrl: url, authKind: 'apiKey', token: key.trim() }, 'Connected to BookOrbit')
@@ -745,6 +849,8 @@ export function App() {
             onDisconnect={() => {
               setConnection(null);
               saveConnection(null);
+              clearBookOrbitCache();
+              setBookOrbitSyncedAt(null);
               setErrorMessage(null);
               setBookOrbitNotice('Switched back to Demo Library.');
               setBooks(createDemoBooks());
@@ -765,6 +871,9 @@ export function App() {
             onDisconnectRefract={() => {
               setRefractConnection(null);
               saveRefractConnection(null);
+              clearRefractCache();
+              setRefractModuleItems(null);
+              setRefractSyncedAt(null);
               setRefractError(null);
               const savedLocal = loadLocalModuleItems();
               setLocalModuleItems(savedLocal);

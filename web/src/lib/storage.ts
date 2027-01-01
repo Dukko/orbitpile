@@ -1,5 +1,5 @@
 import type { ConnectionSettings } from './api';
-import type { CawpileDraft } from './demoBooks';
+import type { CawpileDraft, ReadingHistoryItem } from './demoBooks';
 import type { MediaItem, ModuleDraft, ModuleRating, RatingModuleId } from './modules';
 import type { RefractConnectionSettings } from './refractApi';
 
@@ -23,7 +23,74 @@ const KEYS = {
   seededModules: 'orbitpile.seededModules.v1',
   refractConn: 'orbitpile.refractConn.v1',
   refractBreakdowns: 'orbitpile.refractBreakdowns.v1',
+  liveCache: 'orbitpile.liveCache.v1',
+  artworkCache: 'orbitpile.artworkCache.v1',
 };
+
+export interface LiveCacheSnapshot {
+  bookOrbitServerUrl?: string | null;
+  bookOrbitItems?: ReadingHistoryItem[];
+  bookOrbitSyncedAt?: string | null;
+  refractUsername?: string | null;
+  refractMovies?: MediaItem[];
+  refractGames?: MediaItem[];
+  refractSyncedAt?: string | null;
+}
+
+export const LIVE_CACHE_TTL_MS = 15 * 60 * 1000;
+
+export function isCacheFresh(iso: string | null | undefined, ttlMs = LIVE_CACHE_TTL_MS): boolean {
+  if (!iso) return false;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return false;
+  return Date.now() - ts < ttlMs;
+}
+
+export function loadLiveCache(): LiveCacheSnapshot {
+  try {
+    const raw = localStorage.getItem(KEYS.liveCache);
+    if (!raw) return {};
+    return JSON.parse(raw) as LiveCacheSnapshot;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLiveCache(patch: Partial<LiveCacheSnapshot>): LiveCacheSnapshot {
+  const next: LiveCacheSnapshot = { ...loadLiveCache(), ...patch };
+  try {
+    localStorage.setItem(KEYS.liveCache, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+  return next;
+}
+
+export function clearBookOrbitCache(): void {
+  saveLiveCache({ bookOrbitServerUrl: null, bookOrbitItems: [], bookOrbitSyncedAt: null });
+}
+
+export function clearRefractCache(): void {
+  saveLiveCache({ refractUsername: null, refractMovies: [], refractGames: [], refractSyncedAt: null });
+}
+
+export function loadArtworkUrlCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(KEYS.artworkCache);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveArtworkUrlCache(cache: Record<string, string>): void {
+  try {
+    localStorage.setItem(KEYS.artworkCache, JSON.stringify(cache));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 const VALID_MODULES: RatingModuleId[] = ['books', 'movies', 'games'];
 

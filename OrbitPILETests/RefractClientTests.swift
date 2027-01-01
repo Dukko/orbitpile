@@ -187,6 +187,7 @@ final class RefractClientTests: XCTestCase {
         XCTAssertEqual(movies[0].existingStars, 4.5)
         XCTAssertEqual(movies[0].completedOn, "2026-12-22")
         XCTAssertEqual(movies[0].rating?.score, 8.6)
+        XCTAssertEqual(movies[0].coverImageURL, "https://images.metahub.space/poster/medium/tt123/img")
 
         let games = try await gameConnector.fetchItems()
         XCTAssertEqual(games.count, 1)
@@ -202,6 +203,150 @@ final class RefractClientTests: XCTestCase {
         XCTAssertEqual(deletedPath, "/v1/ratings/movies/mov-1")
         XCTAssertNil(clearedMovie.rating)
         XCTAssertNil(clearedMovie.existingStars)
+    }
+
+    func testFetchRecentlyPlayedGamesPaginatesFiltersBacklogAndSortsByLastPlayed() async throws {
+        var sawStatusFilter = false
+        var requestedCursors: [String?] = []
+
+        RefractMockProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            let components = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)
+            let ok: (String) -> (HTTPURLResponse, Data) = { json in
+                (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(json.utf8))
+            }
+
+            if path == "/v1/games/library" {
+                let items = components?.queryItems ?? []
+                if items.contains(where: { $0.name == "status" }) {
+                    sawStatusFilter = true
+                }
+                let cursor = items.first(where: { $0.name == "cursor" })?.value
+                requestedCursors.append(cursor)
+
+                if cursor == nil {
+                    return ok("""
+                    {
+                      "data": [
+                        {
+                          "type": "game",
+                          "ids": { "refract": "gam-planned", "rmdb": "rm-p" },
+                          "title": "Backlog Quest", "original_title": "Backlog Quest", "year": 2026,
+                          "status": "planned", "rating": null, "last_played_at": null, "updated_at": "2026-12-30T00:00:00Z",
+                          "play": null
+                        },
+                        {
+                          "type": "game",
+                          "ids": { "refract": "gam-older", "rmdb": "rm-o" },
+                          "title": "Cozy Harbor", "original_title": "Cozy Harbor", "year": 2024,
+                          "status": "on_hold", "rating": null, "last_played_at": "2026-12-10T18:00:00Z", "updated_at": "2026-12-10T18:00:00Z",
+                          "play": { "playtime_minutes": 180, "progress_percent": 30, "platforms": [{ "name": "Switch", "abbreviation": "NSW" }], "finished_on": null, "updated_at": "2026-12-10T18:00:00Z" }
+                        }
+                      ],
+                      "next_cursor": "page2",
+                      "has_more": true
+                    }
+                    """)
+                }
+                return ok("""
+                {
+                  "data": [
+                    {
+                      "type": "game",
+                      "ids": { "refract": "gam-newest", "rmdb": "rm-n" },
+                      "title": "Starfield Echo", "original_title": "Starfield Echo", "year": 2026,
+                      "status": "in_progress", "rating": null, "last_played_at": "2026-12-29T22:00:00Z", "updated_at": "2026-12-20T00:00:00Z",
+                      "play": { "playtime_minutes": 900, "progress_percent": 55, "platforms": [{ "name": "PC", "abbreviation": "PC" }], "finished_on": null, "updated_at": "2026-12-29T22:00:00Z" }
+                    }
+                  ],
+                  "next_cursor": null,
+                  "has_more": false
+                }
+                """)
+            }
+            if path == "/v1/ratings/games" {
+                return ok(#"{"data":[],"next_cursor":null,"has_more":false}"#)
+            }
+            XCTFail("Unexpected request: \(path)")
+            return (HTTPURLResponse(url: req.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+
+        let client = RefractClient(apiKey: "rfk_test_123", session: makeSession())
+        let games = try await client.fetchRecentlyPlayedGames()
+
+        XCTAssertFalse(sawStatusFilter, "games library query should not filter by status=completed")
+        XCTAssertEqual(requestedCursors, [nil, "page2"])
+        XCTAssertEqual(games.map(\.refractID), ["gam-newest", "gam-older"])
+        XCTAssertEqual(games[0].demoCoverStyle?.badgeText, "Playing")
+        XCTAssertEqual(games[0].completedOn, "2026-12-29")
+        XCTAssertEqual(games[1].demoCoverStyle?.badgeText, "On Hold")
+    }
+
+    @MainActor
+    func testLiveLibraryCacheAndRefractSelectionDoesNotResetToDemo() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orbitpile-cache-tests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let cache = LiveLibraryCache(directoryURL: dir, ttlSeconds: 900)
+        let now = Date()
+        let book = ReadingHistoryItem(id: 1, bookId: 10, title: "Cached Book", authors: ["Author A"])
+        cache.saveBookOrbit(items: [book], baseURL: "https://books.example.com", syncedAt: now)
+        let loadedBook = cache.loadBookOrbit(baseURL: "https://books.example.com")
+        XCTAssertEqual(loadedBook?.items.map(\.title), ["Cached Book"])
+        XCTAssertTrue(cache.isFresh(loadedBook?.syncedAt, now: now.addingTimeInterval(300)))
+        XCTAssertFalse(cache.isFresh(loadedBook?.syncedAt, now: now.addingTimeInterval(1200)))
+
+        let movie = MediaItem(id: "refract-movie-1", moduleID: "movies", title: "Live Movie", subtitle: "2026", refractID: "1")
+        let game = MediaItem(id: "refract-game-2", moduleID: "games", title: "Live Game", subtitle: "PC", refractID: "2")
+        cache.saveRefract(movies: [movie], games: [game], username: "duccio", syncedAt: now)
+
+        final class StubKeychain: SecretStoring, @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [String: String] = [:]
+            func save(_ value: String, forKey key: String) throws {
+                lock.lock(); values[key] = value; lock.unlock()
+            }
+            func load(forKey key: String) -> String? {
+                lock.lock(); defer { lock.unlock() }; return values[key]
+            }
+            func delete(forKey key: String) {
+                lock.lock(); values.removeValue(forKey: key); lock.unlock()
+            }
+        }
+
+        let suiteName = "orbitpile.cache.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = StubKeychain()
+        try? keychain.save("rfk_cached", forKey: KeychainKeys.refractApiKey)
+        let connInfo = RefractConnectionInfo(
+            baseURLString: "https://getrefract.app",
+            username: "duccio",
+            displayName: "Duccio",
+            scopes: ["profile:read", "library:read", "ratings:read", "ratings:write"]
+        )
+        defaults.set(try? JSONEncoder().encode(connInfo), forKey: "orbitpile.refractConnectionInfo")
+        defaults.set(["books", "movies", "games"], forKey: "orbitpile.enabledModuleIDs")
+
+        let state = AppState(
+            keychain: keychain,
+            draftStore: DraftStore(directoryURL: dir),
+            localModuleStore: LocalModuleStore(directoryURL: dir),
+            moduleDraftStore: ModuleDraftStore(directoryURL: dir),
+            breakdownStore: LocalBreakdownStore(directoryURL: dir),
+            liveCache: cache,
+            defaults: defaults
+        )
+
+        XCTAssertEqual(state.items(for: "movies").map(\.id), ["refract-movie-1"])
+        XCTAssertEqual(state.items(for: "games").map(\.id), ["refract-game-2"])
+        state.selectModule("movies")
+        XCTAssertEqual(state.items(for: "movies").map(\.id), ["refract-movie-1"])
+        state.selectModule("games")
+        XCTAssertEqual(state.items(for: "games").map(\.id), ["refract-game-2"])
     }
 
     func testProblemErrors401And403() async {

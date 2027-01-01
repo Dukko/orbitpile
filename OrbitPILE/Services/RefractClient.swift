@@ -213,12 +213,14 @@ struct RefractGamePlay: Codable, Equatable, Sendable {
     let progressPercent: Int?
     let platforms: [RefractGamePlatform]?
     let finishedOn: RefractCalendarFact?
+    let updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case platforms
         case playtimeMinutes = "playtime_minutes"
         case progressPercent = "progress_percent"
         case finishedOn = "finished_on"
+        case updatedAt = "updated_at"
     }
 }
 
@@ -394,6 +396,10 @@ final class RefractClient: Sendable {
             let subtitle = entry.year.map { String($0) } ?? "Refract Movie"
             let completedOn = watchedDates[refractID] ?? entry.updatedAt.map { String($0.prefix(10)) }
             let palette = Self.coverPalette(for: title)
+            let coverURL: String? = {
+                guard let imdb = entry.ids.imdb, !imdb.isEmpty else { return nil }
+                return "https://images.metahub.space/poster/medium/\(imdb)/img"
+            }()
 
             return MediaItem(
                 id: "refract-movie-\(refractID)",
@@ -412,31 +418,75 @@ final class RefractClient: Sendable {
                     inkHex: palette.ink,
                     badgeText: entry.isAnime == true ? "Anime" : "Movie"
                 ),
-                refractID: refractID
+                refractID: refractID,
+                coverImageURL: coverURL
             )
         }
     }
 
-    func fetchCompletedGames(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
-        let libraryPage: RefractGameLibraryPage = try await getJSON(
-            path: "/v1/games/library",
-            query: [
-                URLQueryItem(name: "status", value: "completed"),
-                URLQueryItem(name: "limit", value: "200"),
-            ]
-        )
-
-        var remoteRatings: [String: Int] = [:]
-        if let ratingPage: RefractGameRatingPage = try? await getJSON(
-            path: "/v1/ratings/games",
-            query: [URLQueryItem(name: "limit", value: "200")]
-        ) {
-            for item in ratingPage.data {
-                remoteRatings[item.game.ids.refract] = item.value
+    func fetchRecentlyPlayedGames(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+        var allGames: [RefractGameLibraryItem] = []
+        var cursor: String?
+        for _ in 0..<20 {
+            var query = [URLQueryItem(name: "limit", value: "200")]
+            if let cursor, !cursor.isEmpty {
+                query.append(URLQueryItem(name: "cursor", value: cursor))
+            }
+            let page: RefractGameLibraryPage = try await getJSON(path: "/v1/games/library", query: query)
+            allGames.append(contentsOf: page.data)
+            if page.hasMore, let next = page.nextCursor, !next.isEmpty {
+                cursor = next
+            } else {
+                break
             }
         }
 
-        return libraryPage.data.map { entry in
+        var remoteRatings: [String: Int] = [:]
+        var ratingCursor: String?
+        for _ in 0..<10 {
+            var query = [URLQueryItem(name: "limit", value: "200")]
+            if let ratingCursor, !ratingCursor.isEmpty {
+                query.append(URLQueryItem(name: "cursor", value: ratingCursor))
+            }
+            guard let page: RefractGameRatingPage = try? await getJSON(path: "/v1/ratings/games", query: query) else {
+                break
+            }
+            for item in page.data {
+                remoteRatings[item.game.ids.refract] = item.value
+            }
+            if page.hasMore, let next = page.nextCursor, !next.isEmpty {
+                ratingCursor = next
+            } else {
+                break
+            }
+        }
+
+        let playedStatuses: Set<String> = ["in_progress", "completed", "on_hold", "dropped"]
+        let filtered = allGames.filter { entry in
+            if entry.lastPlayedAt != nil { return true }
+            if (entry.play?.playtimeMinutes ?? 0) > 0 { return true }
+            if playedStatuses.contains(entry.status) { return true }
+            if entry.rating != nil || remoteRatings[entry.ids.refract] != nil { return true }
+            return false
+        }
+
+        let sorted = filtered.sorted { lhs, rhs in
+            let lhsKey = Self.gameRecencyKey(for: lhs)
+            let rhsKey = Self.gameRecencyKey(for: rhs)
+            if lhsKey != rhsKey {
+                return lhsKey > rhsKey
+            }
+            let lhsMin = lhs.play?.playtimeMinutes ?? 0
+            let rhsMin = rhs.play?.playtimeMinutes ?? 0
+            if lhsMin != rhsMin {
+                return lhsMin > rhsMin
+            }
+            let lhsTitle = lhs.title ?? lhs.originalTitle ?? ""
+            let rhsTitle = rhs.title ?? rhs.originalTitle ?? ""
+            return lhsTitle.localizedCaseInsensitiveCompare(rhsTitle) == .orderedAscending
+        }
+
+        return sorted.map { entry in
             let refractID = entry.ids.refract
             let remoteValue = entry.rating ?? remoteRatings[refractID]
             let remoteStars = remoteValue.map { RatingEngine.stars(fromRefractValue: $0) }
@@ -459,18 +509,8 @@ final class RefractClient: Sendable {
             let title = entry.title ?? entry.originalTitle ?? "Untitled Game"
             let primaryPlatform = entry.play?.platforms?.first?.name ?? entry.play?.platforms?.first?.abbreviation
             let subtitle = primaryPlatform ?? entry.year.map { String($0) } ?? "Refract Game"
-            let completedOn: String? = {
-                if let local = entry.play?.finishedOn?.local {
-                    return String(local.prefix(10))
-                }
-                if let lastPlayed = entry.lastPlayedAt {
-                    return String(lastPlayed.prefix(10))
-                }
-                if let updated = entry.updatedAt {
-                    return String(updated.prefix(10))
-                }
-                return nil
-            }()
+            let recency = Self.gameRecencyKey(for: entry)
+            let completedOn: String? = recency.isEmpty ? nil : String(recency.prefix(10))
             let palette = Self.coverPalette(for: title)
 
             return MediaItem(
@@ -488,10 +528,36 @@ final class RefractClient: Sendable {
                     baseHex: palette.base,
                     accentHex: palette.accent,
                     inkHex: palette.ink,
-                    badgeText: "Game"
+                    badgeText: Self.gameBadgeText(for: entry.status)
                 ),
                 refractID: refractID
             )
+        }
+    }
+
+    private static func gameRecencyKey(for entry: RefractGameLibraryItem) -> String {
+        if let lastPlayed = entry.lastPlayedAt, !lastPlayed.isEmpty {
+            return lastPlayed
+        }
+        if let finished = entry.play?.finishedOn?.local, !finished.isEmpty {
+            return finished
+        }
+        if let playUpdated = entry.play?.updatedAt, !playUpdated.isEmpty {
+            return playUpdated
+        }
+        if let updated = entry.updatedAt, !updated.isEmpty {
+            return updated
+        }
+        return ""
+    }
+
+    private static func gameBadgeText(for status: String) -> String {
+        switch status {
+        case "in_progress": return "Playing"
+        case "completed": return "Played"
+        case "on_hold": return "On Hold"
+        case "dropped": return "Dropped"
+        default: return "Game"
         }
     }
 
@@ -612,7 +678,7 @@ struct RefractServiceConnector: RatingServiceConnector {
         if moduleID == MoviesModulePlugin.moduleID {
             return try await client.fetchCompletedMovies(savedBreakdowns: saved)
         }
-        return try await client.fetchCompletedGames(savedBreakdowns: saved)
+        return try await client.fetchRecentlyPlayedGames(savedBreakdowns: saved)
     }
 
     func submitRating(for item: MediaItem, rating: ModuleRating) async throws -> MediaItem {

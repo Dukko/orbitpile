@@ -79,6 +79,13 @@ struct ServerSettingsView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(info.supportsCawpile ? ZineTheme.teal : ZineTheme.coral)
                             }
+                            if let syncedAt = appState.bookOrbitLastSyncedAt {
+                                LabeledContent("Last synced", value: syncedAt.formatted(date: .omitted, time: .shortened))
+                            }
+                            Button("Refresh Books") {
+                                Task { await appState.loadBooks(force: true) }
+                            }
+                            .foregroundStyle(ZineTheme.cobalt)
                             Button("Disconnect & Use Demo Library", role: .destructive) {
                                 appState.disconnectToDemo()
                             }
@@ -154,7 +161,7 @@ struct ServerSettingsView: View {
                         )
                         if isLive {
                             Button("Refresh from Refract") {
-                                Task { await appState.loadRefractModules() }
+                                Task { await appState.loadRefractModules(force: true) }
                             }
                             .foregroundStyle(ZineTheme.cobalt)
                         } else {
@@ -289,8 +296,11 @@ struct ServerSettingsView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(info.canWriteRatings ? ZineTheme.teal : ZineTheme.coral)
                 }
+                if let syncedAt = appState.refractLastSyncedAt {
+                    LabeledContent("Last synced", value: syncedAt.formatted(date: .omitted, time: .shortened))
+                }
                 Button("Refresh Movies & Games") {
-                    Task { await appState.loadRefractModules() }
+                    Task { await appState.loadRefractModules(force: true) }
                 }
                 .foregroundStyle(ZineTheme.cobalt)
                 Button("Disconnect & Use Local Library", role: .destructive) {

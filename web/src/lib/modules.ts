@@ -24,6 +24,7 @@ export interface MediaItem {
   existingStars: number | null;
   rating: ModuleRating | null;
   refractId?: string | null;
+  coverImageURL?: string | null;
   demoCoverStyle?: {
     spineHex?: string;
     baseHex: string;

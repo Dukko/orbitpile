@@ -48,6 +48,8 @@ final class AppState {
     var refractConnection: RefractConnectionInfo?
     var refractErrorMessage: String?
     var isLoadingRefract = false
+    var bookOrbitLastSyncedAt: Date?
+    var refractLastSyncedAt: Date?
 
     var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: DefaultsKey.hapticsEnabled) }
@@ -64,6 +66,7 @@ final class AppState {
     private let localModuleStore: LocalModuleStore
     private let moduleDraftStore: ModuleDraftStore
     private let breakdownStore: LocalBreakdownStore
+    private let liveCache: LiveLibraryCache
     private let defaults: UserDefaults
 
     private enum DefaultsKey {
@@ -83,6 +86,7 @@ final class AppState {
         localModuleStore: LocalModuleStore = LocalModuleStore(),
         moduleDraftStore: ModuleDraftStore = ModuleDraftStore(),
         breakdownStore: LocalBreakdownStore = LocalBreakdownStore(),
+        liveCache: LiveLibraryCache = LiveLibraryCache(),
         defaults: UserDefaults = .standard,
         modules: [any RatingModulePlugin] = ModuleRegistry.builtIn
     ) {
@@ -91,6 +95,7 @@ final class AppState {
         self.localModuleStore = localModuleStore
         self.moduleDraftStore = moduleDraftStore
         self.breakdownStore = breakdownStore
+        self.liveCache = liveCache
         self.defaults = defaults
         self.modules = modules
 
@@ -118,9 +123,9 @@ final class AppState {
 
         self.drafts = draftStore.loadAll()
         self.moduleDrafts = moduleDraftStore.loadAll()
+        restoreRefractConnectionIfSaved()
         loadAllLocalModules()
         restoreConnectionOrStartDemo()
-        restoreRefractConnectionIfSaved()
         syncBooksModuleState()
     }
 
@@ -166,7 +171,7 @@ final class AppState {
                 defaults.set(enabledModuleIDs, forKey: DefaultsKey.enabledModuleIDs)
             }
             if id != BooksModulePlugin.moduleID {
-                ensureLocalModuleLoaded(id)
+                ensureModuleDataLoaded(id)
             }
             return true
         } else {
@@ -192,7 +197,7 @@ final class AppState {
         activeModuleID = id
         defaults.set(id, forKey: DefaultsKey.activeModuleID)
         if id != BooksModulePlugin.moduleID {
-            ensureLocalModuleLoaded(id)
+            ensureModuleDataLoaded(id)
         }
     }
 
@@ -203,8 +208,24 @@ final class AppState {
         defaults.set(enabledModuleIDs, forKey: DefaultsKey.enabledModuleIDs)
         defaults.set(activeModuleID, forKey: DefaultsKey.activeModuleID)
         if id != BooksModulePlugin.moduleID {
-            ensureLocalModuleLoaded(id)
+            ensureModuleDataLoaded(id)
         }
+    }
+
+    private func ensureModuleDataLoaded(_ id: String) {
+        if isRefractModule(id) {
+            if moduleItems[id]?.isEmpty ?? true {
+                if let cached = liveCache.loadRefract() {
+                    moduleItems[MoviesModulePlugin.moduleID] = cached.movies
+                    moduleItems[VideoGamesModulePlugin.moduleID] = cached.games
+                    refractLastSyncedAt = cached.syncedAt
+                } else {
+                    Task { await loadRefractModules(force: false) }
+                }
+            }
+            return
+        }
+        ensureLocalModuleLoaded(id)
     }
 
     // MARK: - Derived Active-Module Queues
@@ -311,7 +332,15 @@ final class AppState {
             if let auth {
                 self.liveClient = BookOrbitClient(config: BookOrbitServerConfig(baseURL: url, authMethod: auth))
                 self.connectionMode = .live(info)
-                Task { await loadBooks() }
+                let cached = liveCache.loadBookOrbit(baseURL: url.absoluteString)
+                if let cached {
+                    self.items = cached.items
+                    self.bookOrbitLastSyncedAt = cached.syncedAt
+                    syncBooksModuleState()
+                }
+                if !liveCache.isFresh(cached?.syncedAt) {
+                    Task { await loadBooks(force: false) }
+                }
                 return
             }
         }
@@ -320,7 +349,7 @@ final class AppState {
     }
 
     private func loadAllLocalModules() {
-        for plugin in modules where plugin.id != BooksModulePlugin.moduleID {
+        for plugin in modules where plugin.id != BooksModulePlugin.moduleID && !isRefractModule(plugin.id) {
             if isModuleEnabled(plugin.id) || localModuleStore.loadItems(for: plugin.id) != nil {
                 ensureLocalModuleLoaded(plugin.id)
             }
@@ -438,22 +467,26 @@ final class AppState {
         statusBanner = "\(plugin.displayName) reset with sample \(plugin.itemNounPlural)."
     }
 
-    func loadActiveModule() async {
+    func loadActiveModule(force: Bool = false) async {
         if activeModuleID == BooksModulePlugin.moduleID {
-            await loadBooks()
+            await loadBooks(force: force)
         } else if isRefractModule(activeModuleID) {
-            await loadRefractModules()
+            await loadRefractModules(force: force)
         } else {
             ensureLocalModuleLoaded(activeModuleID)
         }
     }
 
-    func loadBooks() async {
+    func loadBooks(force: Bool = false) async {
         guard let client = liveClient else {
             if items.isEmpty {
                 items = DemoBookRepository.initialBooks()
             }
             syncBooksModuleState()
+            return
+        }
+
+        if !force, !items.isEmpty, liveCache.isFresh(bookOrbitLastSyncedAt) {
             return
         }
 
@@ -463,7 +496,10 @@ final class AppState {
 
         do {
             let page = try await client.fetchReadingHistory(offset: 0, limit: 150)
+            let syncedAt = Date()
             items = page.items
+            bookOrbitLastSyncedAt = syncedAt
+            liveCache.saveBookOrbit(items: page.items, baseURL: client.config.baseURL.absoluteString, syncedAt: syncedAt)
             syncBooksModuleState()
         } catch {
             errorMessage = error.localizedDescription
@@ -497,7 +533,7 @@ final class AppState {
         persistConnectionInfo(storedInfo)
         liveClient = client
         connectionMode = .live(storedInfo)
-        await loadBooks()
+        await loadBooks(force: true)
         let count = items.count
         let noun = count == 1 ? "book" : "books"
         bookOrbitStatusMessage = info.supportsCawpileRatings
@@ -529,7 +565,7 @@ final class AppState {
         persistConnectionInfo(storedInfo)
         liveClient = client
         connectionMode = .live(storedInfo)
-        await loadBooks()
+        await loadBooks(force: true)
         let count = items.count
         let noun = count == 1 ? "book" : "books"
         bookOrbitStatusMessage = info.supportsCawpileRatings
@@ -542,6 +578,8 @@ final class AppState {
         keychain.delete(forKey: KeychainKeys.accessToken)
         keychain.delete(forKey: KeychainKeys.refreshToken)
         defaults.removeObject(forKey: DefaultsKey.connectionInfo)
+        liveCache.clearBookOrbit()
+        bookOrbitLastSyncedAt = nil
         activateDemo(resetSeedDraft: false)
         bookOrbitStatusMessage = "Switched back to Demo Library."
     }
@@ -566,8 +604,20 @@ final class AppState {
         }
         refractConnection = info
         refractClient = RefractClient(baseURL: url, apiKey: apiKey)
-        if isModuleEnabled(MoviesModulePlugin.moduleID) || isModuleEnabled(VideoGamesModulePlugin.moduleID) {
-            Task { await loadRefractModules() }
+
+        let cached = liveCache.loadRefract()
+        if let cached {
+            moduleItems[MoviesModulePlugin.moduleID] = cached.movies
+            moduleItems[VideoGamesModulePlugin.moduleID] = cached.games
+            refractLastSyncedAt = cached.syncedAt
+        } else {
+            moduleItems[MoviesModulePlugin.moduleID] = []
+            moduleItems[VideoGamesModulePlugin.moduleID] = []
+        }
+
+        if (isModuleEnabled(MoviesModulePlugin.moduleID) || isModuleEnabled(VideoGamesModulePlugin.moduleID)),
+           !liveCache.isFresh(cached?.syncedAt) {
+            Task { await loadRefractModules(force: false) }
         }
     }
 
@@ -593,7 +643,7 @@ final class AppState {
         refractClient = client
         refractConnection = info
         refractErrorMessage = nil
-        await loadRefractModules()
+        await loadRefractModules(force: true)
         let movieCount = items(for: MoviesModulePlugin.moduleID).count
         let gameCount = items(for: VideoGamesModulePlugin.moduleID).count
         refractStatusMessage = info.canWriteRatings
@@ -607,13 +657,21 @@ final class AppState {
         refractClient = nil
         refractConnection = nil
         refractErrorMessage = nil
+        liveCache.clearRefract()
+        refractLastSyncedAt = nil
         ensureLocalModuleLoaded(MoviesModulePlugin.moduleID)
         ensureLocalModuleLoaded(VideoGamesModulePlugin.moduleID)
         refractStatusMessage = "Disconnected from Refract. Movies and Games are using local libraries."
     }
 
-    func loadRefractModules() async {
+    func loadRefractModules(force: Bool = false) async {
         guard let client = refractClient else { return }
+        if !force,
+           liveCache.isFresh(refractLastSyncedAt),
+           moduleItems[MoviesModulePlugin.moduleID] != nil,
+           moduleItems[VideoGamesModulePlugin.moduleID] != nil {
+            return
+        }
         isLoadingRefract = true
         refractErrorMessage = nil
         defer { isLoadingRefract = false }
@@ -621,10 +679,18 @@ final class AppState {
         let saved = breakdownStore.loadAll()
         do {
             async let movies = client.fetchCompletedMovies(savedBreakdowns: saved)
-            async let games = client.fetchCompletedGames(savedBreakdowns: saved)
+            async let games = client.fetchRecentlyPlayedGames(savedBreakdowns: saved)
             let (loadedMovies, loadedGames) = try await (movies, games)
+            let syncedAt = Date()
             moduleItems[MoviesModulePlugin.moduleID] = loadedMovies
             moduleItems[VideoGamesModulePlugin.moduleID] = loadedGames
+            refractLastSyncedAt = syncedAt
+            liveCache.saveRefract(
+                movies: loadedMovies,
+                games: loadedGames,
+                username: refractConnection?.username,
+                syncedAt: syncedAt
+            )
         } catch {
             refractErrorMessage = error.localizedDescription
         }
@@ -779,6 +845,7 @@ final class AppState {
             if let index = list.firstIndex(where: { $0.id == item.id }) {
                 list[index] = updated
                 moduleItems[item.moduleID] = list
+                persistRefractCacheIfConnected()
             }
             discardDraft(for: item)
             return
@@ -811,6 +878,7 @@ final class AppState {
             if let index = list.firstIndex(where: { $0.id == item.id }) {
                 list[index] = updated
                 moduleItems[item.moduleID] = list
+                persistRefractCacheIfConnected()
             }
             discardDraft(for: item)
             return
@@ -877,6 +945,11 @@ final class AppState {
                 updateItem(id: item.id) { current in
                     current = updatedBook
                 }
+                liveCache.saveBookOrbit(
+                    items: items,
+                    baseURL: client.config.baseURL.absoluteString,
+                    syncedAt: bookOrbitLastSyncedAt ?? Date()
+                )
             }
         } else {
             let computedScore = CawpileEngine.score(for: request.scores)
@@ -903,8 +976,25 @@ final class AppState {
         updateItem(id: item.id) { current in
             current.cawpile = nil
         }
+        if let client = liveClient {
+            liveCache.saveBookOrbit(
+                items: items,
+                baseURL: client.config.baseURL.absoluteString,
+                syncedAt: bookOrbitLastSyncedAt ?? Date()
+            )
+        }
         discardDraft(for: item.id)
         syncBooksModuleState()
+    }
+
+    private func persistRefractCacheIfConnected() {
+        guard isRefractConnected else { return }
+        liveCache.saveRefract(
+            movies: moduleItems[MoviesModulePlugin.moduleID] ?? [],
+            games: moduleItems[VideoGamesModulePlugin.moduleID] ?? [],
+            username: refractConnection?.username,
+            syncedAt: refractLastSyncedAt ?? Date()
+        )
     }
 
     private func updateItem(id: Int, mutate: (inout ReadingHistoryItem) -> Void) {

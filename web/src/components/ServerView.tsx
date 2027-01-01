@@ -13,12 +13,15 @@ interface ServerViewProps {
   serverConfig: ServerConfig;
   connection: ConnectionSettings | null;
   refractConnection: RefractConnectionSettings | null;
+  bookOrbitSyncedAt: string | null;
+  refractSyncedAt: string | null;
   prefs: UserPrefs;
   banner: string | null;
   bookOrbitNotice: string | null;
   refractNotice: string | null;
   onClearBookOrbitNotice: () => void;
   onClearRefractNotice: () => void;
+  onRefreshBooks: () => Promise<void>;
   onToggleModule: (id: RatingModuleId, enabled: boolean) => void;
   onConnectApiKey: (url: string, apiKey: string) => Promise<void>;
   onConnectLogin: (url: string, username: string, password: string) => Promise<void>;
@@ -39,12 +42,15 @@ export const ServerView: React.FC<ServerViewProps> = ({
   serverConfig,
   connection,
   refractConnection,
+  bookOrbitSyncedAt,
+  refractSyncedAt,
   prefs,
   banner,
   bookOrbitNotice,
   refractNotice,
   onClearBookOrbitNotice,
   onClearRefractNotice,
+  onRefreshBooks,
   onToggleModule,
   onConnectApiKey,
   onConnectLogin,
@@ -206,7 +212,16 @@ export const ServerView: React.FC<ServerViewProps> = ({
                       {connection.supportsCawpile ? 'Supported' : 'Missing'}
                     </strong>
                   </div>
-                  <div style={{ padding: '8px 0' }}>
+                  {bookOrbitSyncedAt && (
+                    <div className="info-row">
+                      <span>Last synced</span>
+                      <span>{new Date(bookOrbitSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                    </div>
+                  )}
+                  <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <button type="button" className="text-btn" style={{ paddingLeft: 0, textAlign: 'left' }} onClick={() => { void onRefreshBooks(); }}>
+                      Refresh Books
+                    </button>
                     <button type="button" className="btn-danger-ghost" onClick={onDisconnect}>
                       Disconnect &amp; Use Demo Library
                     </button>
@@ -359,6 +374,12 @@ export const ServerView: React.FC<ServerViewProps> = ({
                   {canWriteRefract ? 'Ready' : 'Missing ratings:write'}
                 </strong>
               </div>
+              {refractSyncedAt && (
+                <div className="info-row">
+                  <span>Last synced</span>
+                  <span>{new Date(refractSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                </div>
+              )}
               <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <button type="button" className="text-btn" style={{ paddingLeft: 0, textAlign: 'left' }} onClick={() => { void onRefreshRefract(); }}>
                   Refresh Movies &amp; Games

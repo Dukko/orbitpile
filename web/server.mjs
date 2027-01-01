@@ -123,6 +123,9 @@ export function createServer(options = {}) {
   const serverApiKey = (options.bookorbitApiKey ?? process.env.BOOKORBIT_API_KEY ?? '').trim();
   const refractBaseUrl = normalizeBaseUrl(options.refractBaseUrl ?? 'https://getrefract.app') ?? 'https://getrefract.app';
   const serverRefractKey = (options.refractApiKey ?? process.env.REFRACT_API_KEY ?? '').trim();
+  const steamSearchBaseUrl = normalizeBaseUrl(options.steamSearchBaseUrl ?? 'https://store.steampowered.com') ?? 'https://store.steampowered.com';
+  const steamCdnBaseUrl = normalizeBaseUrl(options.steamCdnBaseUrl ?? 'https://shared.fastly.steamstatic.com') ?? 'https://shared.fastly.steamstatic.com';
+  const artworkCache = new Map();
   const rawAllowCustom = options.allowCustomServer ?? process.env.ALLOW_CUSTOM_SERVER;
   const allowCustomServer =
     rawAllowCustom === undefined || rawAllowCustom === ''
@@ -149,6 +152,78 @@ export function createServer(options = {}) {
           serverHasRefractKey: Boolean(serverRefractKey),
           version,
         });
+        return;
+      }
+
+      if (pathname === '/api/artwork/game' && method === 'GET') {
+        const rawTitle = (reqUrl.searchParams.get('title') ?? '').trim();
+        if (!rawTitle) {
+          sendJson(res, 400, { url: null, error: 'Missing title parameter.' });
+          return;
+        }
+        const normalizeTitle = (s) =>
+          s
+            .toLowerCase()
+            .replace(/[^a-z0-9 ]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const cacheKey = normalizeTitle(rawTitle);
+        if (!cacheKey) {
+          sendJson(res, 200, { url: null });
+          return;
+        }
+        if (artworkCache.has(cacheKey)) {
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=86400',
+          });
+          res.end(JSON.stringify({ url: artworkCache.get(cacheKey) }));
+          return;
+        }
+
+        let resolvedUrl = null;
+        try {
+          const searchUrl = new URL(`${steamSearchBaseUrl}/api/storesearch/`);
+          searchUrl.searchParams.set('term', rawTitle);
+          searchUrl.searchParams.set('l', 'english');
+          searchUrl.searchParams.set('cc', 'US');
+          const searchRes = await fetch(searchUrl, { headers: { accept: 'application/json' } });
+          if (searchRes.ok) {
+            const payload = await searchRes.json();
+            const items = Array.isArray(payload?.items) ? payload.items : [];
+            const best = items.find((it) => normalizeTitle(String(it?.name ?? '')) === cacheKey) ?? items[0];
+            if (best && best.id !== undefined && best.id !== null) {
+              const id = encodeURIComponent(String(best.id));
+              const candidates = [
+                `${steamCdnBaseUrl}/store_item_assets/steam/apps/${id}/library_600x900.jpg`,
+                `${steamCdnBaseUrl}/store_item_assets/steam/apps/${id}/header.jpg`,
+              ];
+              if (best.tiny_image && typeof best.tiny_image === 'string') {
+                candidates.push(best.tiny_image);
+              }
+              for (const candidate of candidates) {
+                try {
+                  const headRes = await fetch(candidate, { method: 'HEAD' });
+                  if (headRes.ok) {
+                    resolvedUrl = candidate;
+                    break;
+                  }
+                } catch {
+                  // try next candidate
+                }
+              }
+            }
+          }
+        } catch {
+          // leave null on network error
+        }
+
+        artworkCache.set(cacheKey, resolvedUrl);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(JSON.stringify({ url: resolvedUrl }));
         return;
       }
 

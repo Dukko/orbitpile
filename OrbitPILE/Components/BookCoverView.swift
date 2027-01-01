@@ -1,20 +1,6 @@
 import SwiftUI
 import UIKit
 
-@MainActor
-private final class CoverImageCache {
-    static let shared = CoverImageCache()
-    private let cache = NSCache<NSString, UIImage>()
-
-    func image(for key: String) -> UIImage? {
-        cache.object(forKey: key as NSString)
-    }
-
-    func set(_ image: UIImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString)
-    }
-}
-
 struct BookCoverView: View {
     let item: ReadingHistoryItem
     let client: BookOrbitClient?
@@ -127,24 +113,10 @@ struct BookCoverView: View {
             loadedImage = nil
             return
         }
-        let cacheKey = "\(client.config.baseURL.absoluteString)|\(bookId)|\(item.coverVersion ?? "")"
-        if let cached = CoverImageCache.shared.image(for: cacheKey) {
-            loadedImage = cached
-            return
-        }
-        guard let request = client.coverRequest(bookId: bookId, coverVersion: item.coverVersion) else {
-            return
-        }
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let image = UIImage(data: data) else {
-                return
-            }
-            CoverImageCache.shared.set(image, for: cacheKey)
-            loadedImage = image
-        } catch {
-            // Silently keep fallback cover
-        }
+        loadedImage = await MediaArtworkLoader.shared.loadBookOrbitCover(
+            client: client,
+            bookId: bookId,
+            coverVersion: item.coverVersion
+        )
     }
 }

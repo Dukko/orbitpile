@@ -101,6 +101,11 @@ test('Refract proxy enforces allowlist, forwards bearer token or injects server-
         res.end(JSON.stringify({ id: 'mem-1', username: 'dukko', display_name: 'Duccio', credential: { scopes: ['profile:read', 'ratings:write'] } }));
         return;
       }
+      if (req.method === 'GET' && req.url.startsWith('/v1/games/library')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [], next_cursor: null, has_more: false }));
+        return;
+      }
       if (req.method === 'DELETE' && req.url === '/v1/ratings/games/gam-1') {
         res.writeHead(204);
         res.end();
@@ -158,8 +163,61 @@ test('Refract proxy enforces allowlist, forwards bearer token or injects server-
     assert.equal(delRes.status, 204);
     assert.equal(seen[2].url, '/v1/ratings/games/gam-1');
     assert.equal(seen[2].auth, 'Bearer rfk_super_secret_test');
+
+    const gamesRes = await fetch(`${proxyUrl}/api/refract/games/library?limit=200&cursor=page2`);
+    assert.equal(gamesRes.status, 200);
+    assert.equal(seen[3].url, '/v1/games/library?limit=200&cursor=page2');
+    assert.equal(seen[3].auth, 'Bearer rfk_super_secret_test');
   } finally {
     await close(proxy);
     await close(mockRefract);
+  }
+});
+
+test('game artwork endpoint queries Steam search, prefers vertical box art, and caches results', async () => {
+  let searchCalls = 0;
+  let headCalls = 0;
+  const mockSteam = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/storesearch/')) {
+      searchCalls += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          total: 1,
+          items: [{ id: 1145360, name: 'Hades', tiny_image: 'https://cdn.example/tiny.jpg' }],
+        })
+      );
+      return;
+    }
+    if (req.method === 'HEAD' && req.url === '/store_item_assets/steam/apps/1145360/library_600x900.jpg') {
+      headCalls += 1;
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const steamBaseUrl = await listen(mockSteam);
+  const proxy = createServer({
+    steamSearchBaseUrl: steamBaseUrl,
+    steamCdnBaseUrl: steamBaseUrl,
+    version: '1.0.0',
+  });
+  const proxyUrl = await listen(proxy);
+
+  try {
+    const first = await (await fetch(`${proxyUrl}/api/artwork/game?title=Hades`)).json();
+    assert.equal(first.url, `${steamBaseUrl}/store_item_assets/steam/apps/1145360/library_600x900.jpg`);
+    assert.equal(searchCalls, 1);
+    assert.equal(headCalls, 1);
+
+    const second = await (await fetch(`${proxyUrl}/api/artwork/game?title=hades!`)).json();
+    assert.equal(second.url, first.url);
+    assert.equal(searchCalls, 1, 'second lookup should be served from memory cache');
+  } finally {
+    await close(proxy);
+    await close(mockSteam);
   }
 });

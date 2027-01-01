@@ -73,6 +73,7 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
     var demoCoverStyle: DemoCoverStyle?
     var bookOrbitItem: ReadingHistoryItem?
     var refractID: String?
+    var coverImageURL: String?
 
     init(
         id: String,
@@ -87,7 +88,8 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
         rating: ModuleRating? = nil,
         demoCoverStyle: DemoCoverStyle? = nil,
         bookOrbitItem: ReadingHistoryItem? = nil,
-        refractID: String? = nil
+        refractID: String? = nil,
+        coverImageURL: String? = nil
     ) {
         self.id = id
         self.moduleID = moduleID
@@ -102,6 +104,7 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
         self.demoCoverStyle = demoCoverStyle
         self.bookOrbitItem = bookOrbitItem
         self.refractID = refractID
+        self.coverImageURL = coverImageURL
     }
 
     var displayTitle: String {

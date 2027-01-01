@@ -78,7 +78,7 @@ export async function fetchRefractMe(conn: Pick<RefractConnectionSettings, 'auth
 interface RefractLibraryPage {
   data: Array<{
     is_anime?: boolean;
-    ids: { refract: string };
+    ids: { refract: string; imdb?: string | null };
     title: string | null;
     original_title: string | null;
     year: number | null;
@@ -162,6 +162,9 @@ export async function fetchRefractMovies(
       existingStars: stars,
       rating: localBreakdown,
       refractId,
+      coverImageURL: entry.ids.imdb
+        ? `https://images.metahub.space/poster/medium/${encodeURIComponent(entry.ids.imdb)}/img`
+        : null,
       demoCoverStyle: {
         spineHex: pal.spine,
         baseHex: pal.base,
@@ -173,21 +176,27 @@ export async function fetchRefractMovies(
   });
 }
 
-interface RefractGamesLibraryPage {
-  data: Array<{
-    ids: { refract: string };
-    title: string | null;
-    original_title: string | null;
-    year: number | null;
-    rating?: number | null;
-    last_played_at: string | null;
+interface RefractGamesLibraryItem {
+  ids: { refract: string };
+  title: string | null;
+  original_title: string | null;
+  year: number | null;
+  status?: string;
+  rating?: number | null;
+  last_played_at: string | null;
+  updated_at?: string;
+  play: {
+    playtime_minutes?: number | null;
+    platforms?: Array<{ name?: string | null; abbreviation?: string | null }>;
+    finished_on?: { local: string } | null;
     updated_at?: string;
-    play: {
-      playtime_minutes?: number | null;
-      platforms?: Array<{ name?: string | null; abbreviation?: string | null }>;
-      finished_on?: { local: string } | null;
-    } | null;
-  }>;
+  } | null;
+}
+
+interface RefractGamesLibraryPage {
+  data: RefractGamesLibraryItem[];
+  next_cursor?: string | null;
+  has_more?: boolean;
 }
 
 interface RefractGameRatingsPage {
@@ -195,32 +204,104 @@ interface RefractGameRatingsPage {
     game: { ids: { refract: string } };
     value: number;
   }>;
+  next_cursor?: string | null;
+  has_more?: boolean;
+}
+
+const PLAYED_GAME_STATUSES = new Set(['in_progress', 'completed', 'on_hold', 'dropped']);
+
+function gameRecencyKey(entry: RefractGamesLibraryItem): string {
+  return (
+    entry.last_played_at ||
+    entry.play?.finished_on?.local ||
+    entry.play?.updated_at ||
+    entry.updated_at ||
+    ''
+  );
+}
+
+function gameBadgeText(status?: string): string {
+  switch (status) {
+    case 'in_progress':
+      return 'Playing';
+    case 'completed':
+      return 'Played';
+    case 'on_hold':
+      return 'On Hold';
+    case 'dropped':
+      return 'Dropped';
+    default:
+      return 'Game';
+  }
 }
 
 export async function fetchRefractGames(
   conn: RefractConnectionSettings,
   savedBreakdowns: Record<string, ModuleRating>
 ): Promise<MediaItem[]> {
-  const libRes = await fetch('/api/refract/games/library?status=completed&limit=200', {
-    headers: buildHeaders(conn),
-  });
-  if (!libRes.ok) throw await parseError(libRes);
-  const libPage = (await libRes.json()) as RefractGamesLibraryPage;
+  const allGames: RefractGamesLibraryItem[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page += 1) {
+    const qs = new URLSearchParams({ limit: '200' });
+    if (cursor) qs.set('cursor', cursor);
+    const libRes = await fetch(`/api/refract/games/library?${qs.toString()}`, {
+      headers: buildHeaders(conn),
+    });
+    if (!libRes.ok) throw await parseError(libRes);
+    const libPage = (await libRes.json()) as RefractGamesLibraryPage;
+    allGames.push(...libPage.data);
+    if (libPage.has_more && libPage.next_cursor) {
+      cursor = libPage.next_cursor;
+    } else {
+      break;
+    }
+  }
 
   const remoteRatings: Record<string, number> = {};
+  let ratingCursor: string | null = null;
   try {
-    const ratRes = await fetch('/api/refract/ratings/games?limit=200', { headers: buildHeaders(conn) });
-    if (ratRes.ok) {
+    for (let page = 0; page < 10; page += 1) {
+      const qs = new URLSearchParams({ limit: '200' });
+      if (ratingCursor) qs.set('cursor', ratingCursor);
+      const ratRes = await fetch(`/api/refract/ratings/games?${qs.toString()}`, {
+        headers: buildHeaders(conn),
+      });
+      if (!ratRes.ok) break;
       const ratPage = (await ratRes.json()) as RefractGameRatingsPage;
       for (const item of ratPage.data) {
         remoteRatings[item.game.ids.refract] = item.value;
+      }
+      if (ratPage.has_more && ratPage.next_cursor) {
+        ratingCursor = ratPage.next_cursor;
+      } else {
+        break;
       }
     }
   } catch {
     // best-effort
   }
 
-  return libPage.data.map((entry) => {
+  const filtered = allGames.filter((entry) => {
+    if (entry.last_played_at) return true;
+    if ((entry.play?.playtime_minutes ?? 0) > 0) return true;
+    if (PLAYED_GAME_STATUSES.has(entry.status ?? '')) return true;
+    if (entry.rating != null || remoteRatings[entry.ids.refract] !== undefined) return true;
+    return false;
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    const aKey = gameRecencyKey(a);
+    const bKey = gameRecencyKey(b);
+    if (aKey !== bKey) return aKey < bKey ? 1 : -1;
+    const aMin = a.play?.playtime_minutes ?? 0;
+    const bMin = b.play?.playtime_minutes ?? 0;
+    if (aMin !== bMin) return bMin - aMin;
+    const aTitle = a.title || a.original_title || '';
+    const bTitle = b.title || b.original_title || '';
+    return aTitle.localeCompare(bTitle);
+  });
+
+  return sorted.map((entry) => {
     const refractId = entry.ids.refract;
     const remoteVal = entry.rating ?? remoteRatings[refractId];
     const stars = remoteVal !== undefined && remoteVal !== null ? starsFromRefractValue(remoteVal) : null;
@@ -235,6 +316,7 @@ export async function fetchRefractGames(
     const platLabel = platform?.abbreviation || platform?.name;
     if (platLabel) chips.push(platLabel);
     if (entry.year) chips.push(String(entry.year));
+    const recency = gameRecencyKey(entry);
 
     return {
       id: `refract-game-${refractId}`,
@@ -242,7 +324,7 @@ export async function fetchRefractGames(
       title,
       subtitle: platform?.name || platLabel || (entry.year ? String(entry.year) : 'Refract Game'),
       metadataChips: chips.slice(0, 3),
-      completedOn: entry.play?.finished_on?.local?.slice(0, 10) ?? entry.last_played_at?.slice(0, 10) ?? entry.updated_at?.slice(0, 10) ?? null,
+      completedOn: recency ? recency.slice(0, 10) : null,
       mediaKind: 'game',
       existingStars: stars,
       rating: localBreakdown,
@@ -252,7 +334,7 @@ export async function fetchRefractGames(
         baseHex: pal.base,
         accentHex: pal.accent,
         inkHex: pal.ink,
-        badgeText: 'Game',
+        badgeText: gameBadgeText(entry.status),
       },
     };
   });

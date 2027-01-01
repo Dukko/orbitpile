@@ -80,7 +80,7 @@ struct HistoryLibraryView: View {
             .navigationTitle("History")
             .searchable(text: $searchText, prompt: "Search title or \(activeModule.creatorLabel.lowercased())")
             .refreshable {
-                await appState.loadActiveModule()
+                await appState.loadActiveModule(force: true)
             }
             .sheet(item: $selectedSheetItem) { item in
                 BookRatingDetailSheet(appState: appState, item: item)

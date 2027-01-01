@@ -54,7 +54,14 @@ struct ToRateQueueView: View {
 
                     let remainingUnrated = appState.activeUnratedItems.filter { $0.id != appState.activeFeaturedNextItem?.id }
                     if !remainingUnrated.isEmpty {
-                        queueSection(title: "Finished Recently", items: remainingUnrated, style: .unrated)
+                        let recentTitle: String = {
+                            switch activeModule.id {
+                            case VideoGamesModulePlugin.moduleID: return "Recently Played"
+                            case MoviesModulePlugin.moduleID: return "Watched Recently"
+                            default: return "Finished Recently"
+                            }
+                        }()
+                        queueSection(title: recentTitle, items: remainingUnrated, style: .unrated)
                     }
 
                     let upgrades = appState.activeStarsOnlyItems.filter { $0.id != appState.activeFeaturedNextItem?.id }
@@ -107,7 +114,7 @@ struct ToRateQueueView: View {
                 }
             }
             .refreshable {
-                await appState.loadActiveModule()
+                await appState.loadActiveModule(force: true)
             }
             .sheet(isPresented: $showAddSheet) {
                 AddMediaItemSheet(appState: appState, module: activeModule) { created, rateNow in

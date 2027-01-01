@@ -184,3 +184,120 @@ final class LocalBreakdownStore: @unchecked Sendable {
         try? data.write(to: fileURL, options: [.atomic])
     }
 }
+
+final class LiveLibraryCache: @unchecked Sendable {
+    static let defaultTTL: TimeInterval = 900
+
+    struct Snapshot: Codable, Sendable {
+        var bookOrbitBaseURL: String?
+        var bookOrbitItems: [ReadingHistoryItem] = []
+        var bookOrbitSyncedAt: Date?
+        var refractUsername: String?
+        var refractMovies: [MediaItem] = []
+        var refractGames: [MediaItem] = []
+        var refractSyncedAt: Date?
+    }
+
+    private let fileURL: URL
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+    private let lock = NSLock()
+    let ttlSeconds: TimeInterval
+
+    init(
+        directoryURL: URL? = nil,
+        filename: String = "orbitpile-live-cache.json",
+        ttlSeconds: TimeInterval = LiveLibraryCache.defaultTTL
+    ) {
+        let baseDirectory = LocalModuleStore.resolveDirectory(directoryURL)
+        try? FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        self.fileURL = baseDirectory.appendingPathComponent(filename)
+        self.ttlSeconds = ttlSeconds
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        self.encoder = encoder
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self.decoder = decoder
+    }
+
+    func isFresh(_ date: Date?, ttl: TimeInterval? = nil, now: Date = Date()) -> Bool {
+        guard let date else { return false }
+        let limit = ttl ?? ttlSeconds
+        return now.timeIntervalSince(date) < limit
+    }
+
+    func loadBookOrbit(baseURL: String) -> (items: [ReadingHistoryItem], syncedAt: Date)? {
+        lock.lock()
+        defer { lock.unlock() }
+        let snapshot = readLocked()
+        guard snapshot.bookOrbitBaseURL == baseURL, let syncedAt = snapshot.bookOrbitSyncedAt else {
+            return nil
+        }
+        return (snapshot.bookOrbitItems, syncedAt)
+    }
+
+    func saveBookOrbit(items: [ReadingHistoryItem], baseURL: String, syncedAt: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        var snapshot = readLocked()
+        snapshot.bookOrbitBaseURL = baseURL
+        snapshot.bookOrbitItems = items
+        snapshot.bookOrbitSyncedAt = syncedAt
+        writeLocked(snapshot)
+    }
+
+    func clearBookOrbit() {
+        lock.lock()
+        defer { lock.unlock() }
+        var snapshot = readLocked()
+        snapshot.bookOrbitBaseURL = nil
+        snapshot.bookOrbitItems = []
+        snapshot.bookOrbitSyncedAt = nil
+        writeLocked(snapshot)
+    }
+
+    func loadRefract() -> (movies: [MediaItem], games: [MediaItem], syncedAt: Date)? {
+        lock.lock()
+        defer { lock.unlock() }
+        let snapshot = readLocked()
+        guard let syncedAt = snapshot.refractSyncedAt else {
+            return nil
+        }
+        return (snapshot.refractMovies, snapshot.refractGames, syncedAt)
+    }
+
+    func saveRefract(movies: [MediaItem], games: [MediaItem], username: String?, syncedAt: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        var snapshot = readLocked()
+        snapshot.refractUsername = username
+        snapshot.refractMovies = movies
+        snapshot.refractGames = games
+        snapshot.refractSyncedAt = syncedAt
+        writeLocked(snapshot)
+    }
+
+    func clearRefract() {
+        lock.lock()
+        defer { lock.unlock() }
+        var snapshot = readLocked()
+        snapshot.refractUsername = nil
+        snapshot.refractMovies = []
+        snapshot.refractGames = []
+        snapshot.refractSyncedAt = nil
+        writeLocked(snapshot)
+    }
+
+    private func readLocked() -> Snapshot {
+        guard let data = try? Data(contentsOf: fileURL) else { return Snapshot() }
+        return (try? decoder.decode(Snapshot.self, from: data)) ?? Snapshot()
+    }
+
+    private func writeLocked(_ snapshot: Snapshot) {
+        guard let data = try? encoder.encode(snapshot) else { return }
+        try? data.write(to: fileURL, options: [.atomic])
+    }
+}

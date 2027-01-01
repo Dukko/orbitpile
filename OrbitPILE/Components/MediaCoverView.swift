@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MediaCoverView: View {
     let item: MediaItem
@@ -6,6 +7,8 @@ struct MediaCoverView: View {
     var width: CGFloat = 68
     var height: CGFloat = 100
     var cornerRadius: CGFloat = 8
+
+    @State private var loadedImage: UIImage?
 
     var body: some View {
         if let bookItem = item.bookOrbitItem {
@@ -17,7 +20,25 @@ struct MediaCoverView: View {
                 cornerRadius: cornerRadius
             )
         } else {
-            artworkCard
+            Group {
+                if let image = loadedImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    artworkCard
+                }
+            }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(ZineTheme.cobalt.opacity(0.28), lineWidth: 1)
+            )
+            .accessibilityHidden(true)
+            .task(id: "\(item.id)-\(item.coverImageURL ?? "")") {
+                loadedImage = await MediaArtworkLoader.shared.loadMediaCover(for: item)
+            }
         }
     }
 
@@ -67,12 +88,5 @@ struct MediaCoverView: View {
             .padding(width >= 58 ? 8 : 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(ZineTheme.cobalt.opacity(0.28), lineWidth: 1)
-        )
-        .accessibilityHidden(true)
     }
 }

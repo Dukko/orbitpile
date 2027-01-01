@@ -191,7 +191,13 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
       {remainingUnrated.length > 0 && (
         <section className="section-block">
           <div className="section-header">
-            <h2 className="section-title">Finished Recently</h2>
+            <h2 className="section-title">
+              {activeModule.id === 'games'
+                ? 'Recently Played'
+                : activeModule.id === 'movies'
+                  ? 'Watched Recently'
+                  : 'Finished Recently'}
+            </h2>
             <span className="section-count">{remainingUnrated.length}</span>
           </div>
           <div className="queue-grid">
