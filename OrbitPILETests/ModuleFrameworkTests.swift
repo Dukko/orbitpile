@@ -34,6 +34,14 @@ final class ModuleFrameworkTests: XCTestCase {
         XCTAssertNotNil(ModuleRegistry.module(id: "books"))
         XCTAssertNotNil(ModuleRegistry.module(id: "movies"))
         XCTAssertNotNil(ModuleRegistry.module(id: "games"))
+
+        for plugin in ModuleRegistry.builtIn {
+            XCTAssertEqual(plugin.systemName, "CAWPILE", "\(plugin.id) must use CAWPILE")
+            for variant in plugin.variants {
+                XCTAssertEqual(variant.criteria.map(\.id), ["c", "a", "w", "p", "i", "l", "e"])
+                XCTAssertEqual(variant.criteria.map(\.code), ["C", "A", "W", "P", "I", "L", "E"])
+            }
+        }
     }
 
     func testAllModuleGuidesCompleteAndClean() {
@@ -107,19 +115,11 @@ final class ModuleFrameworkTests: XCTestCase {
         }
 
         let movies = MoviesModulePlugin()
-        let sixCriteria = movies.criteria(for: "narrative")
-        XCTAssertEqual(sixCriteria.count, 6)
-        let sixCases: [(sum: Int, score: Double, stars: Double)] = [
-            (6, 1.0, 0.5),
-            (30, 5.0, 2.5),
-            (45, 7.5, 4.0),
-            (51, 8.5, 4.5),
-            (54, 9.0, 4.5),
-            (60, 10.0, 5.0),
-        ]
-        for testCase in sixCases {
-            let map = criteriaScores(for: sixCriteria, summing: testCase.sum)
-            let score = RatingEngine.score(for: map, criteria: sixCriteria)
+        let movieCriteria = movies.criteria(for: "narrative")
+        XCTAssertEqual(movieCriteria.count, 7)
+        for testCase in sevenCases {
+            let map = criteriaScores(for: movieCriteria, summing: testCase.sum)
+            let score = RatingEngine.score(for: map, criteria: movieCriteria)
             let stars = RatingEngine.stars(for: score)
             XCTAssertEqual(score, testCase.score, accuracy: 0.001)
             XCTAssertEqual(stars, testCase.stars, accuracy: 0.001)
@@ -211,15 +211,15 @@ final class ModuleFrameworkTests: XCTestCase {
         XCTAssertEqual(added.displayTitle, "Midnight Tram")
         XCTAssertTrue(state.activeItems.contains(where: { $0.id == added.id }))
 
-        state.saveDraft(for: added, variantID: "narrative", scores: ["c": 8, "i": 9], currentCriterionID: "n")
+        state.saveDraft(for: added, variantID: "narrative", scores: ["c": 8, "a": 9, "w": 8], currentCriterionID: "p")
         XCTAssertNotNil(state.draft(for: added))
 
-        let fullScores: [String: Int] = ["c": 8, "i": 9, "n": 8, "e": 9, "m": 8, "a": 9]
+        let fullScores: [String: Int] = ["c": 8, "a": 9, "w": 8, "p": 9, "i": 9, "l": 8, "e": 9]
         try await state.saveRating(for: added, variantID: "narrative", scores: fullScores)
         XCTAssertNil(state.draft(for: added))
 
         let ratedItem = state.items(for: "movies").first(where: { $0.id == added.id })
-        XCTAssertEqual(ratedItem?.rating?.score, 8.5)
+        XCTAssertEqual(ratedItem?.rating?.score, 8.6)
         XCTAssertEqual(ratedItem?.rating?.stars, 4.5)
 
         if let ratedItem {

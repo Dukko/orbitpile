@@ -311,21 +311,60 @@ final class AppState {
         guard moduleID != BooksModulePlugin.moduleID, let plugin = module(for: moduleID) else { return }
 
         if let stored = localModuleStore.loadItems(for: moduleID) {
-            moduleItems[moduleID] = stored
+            let migrated = migrateLocalItemsIfNeeded(stored, plugin: plugin)
+            moduleItems[moduleID] = migrated
+            if migrated != stored {
+                localModuleStore.saveItems(migrated, for: moduleID)
+            }
         } else {
             let seeded = plugin.sampleItems()
             moduleItems[moduleID] = seeded
             localModuleStore.saveItems(seeded, for: moduleID)
         }
 
+        // Clean up any stale drafts created against an older rubric layout.
+        let staleKeys = moduleDrafts.values.filter { draft in
+            guard draft.moduleID == moduleID else { return false }
+            let validIDs = Set(plugin.criteria(for: draft.variantID).map(\.id))
+            let hasInvalidScoreKey = !Set(draft.scores.keys).isSubset(of: validIDs)
+            let hasInvalidCursor = !validIDs.contains(draft.currentCriterionID)
+            return hasInvalidScoreKey || hasInvalidCursor
+        }.map(\.id)
+
+        var removedStaleDraft = false
+        for key in staleKeys {
+            if let draft = moduleDrafts.removeValue(forKey: key) {
+                moduleDraftStore.remove(moduleID: draft.moduleID, itemID: draft.itemID)
+                removedStaleDraft = true
+            }
+        }
+
         var seededSet = Set(defaults.stringArray(forKey: DefaultsKey.seededModules) ?? [])
-        if !seededSet.contains(moduleID) {
-            if let seedDraft = plugin.initialSeedDraft() {
+        if !seededSet.contains(moduleID) || removedStaleDraft {
+            if let seedDraft = plugin.initialSeedDraft(), moduleDrafts[seedDraft.id] == nil {
                 moduleDraftStore.save(seedDraft)
                 moduleDrafts[seedDraft.id] = seedDraft
             }
             seededSet.insert(moduleID)
             defaults.set(Array(seededSet), forKey: DefaultsKey.seededModules)
+        }
+    }
+
+    private func migrateLocalItemsIfNeeded(_ items: [MediaItem], plugin: any RatingModulePlugin) -> [MediaItem] {
+        let samplesByID = Dictionary(uniqueKeysWithValues: plugin.sampleItems().map { ($0.id, $0) })
+        return items.map { item in
+            guard let rating = item.rating else { return item }
+            let validIDs = Set(plugin.criteria(for: rating.variantID).map(\.id))
+            if Set(rating.scores.keys) == validIDs {
+                return item
+            }
+            if let sample = samplesByID[item.id] {
+                return sample
+            }
+            var cleared = item
+            cleared.rating = nil
+            cleared.existingStars = nil
+            return cleared
         }
     }
 
