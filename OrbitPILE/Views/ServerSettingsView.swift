@@ -9,6 +9,7 @@ enum ServerAuthInputMode: String, CaseIterable, Identifiable {
 
 struct ServerSettingsView: View {
     @Bindable var appState: AppState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var serverURLText = ""
     @State private var authInputMode: ServerAuthInputMode = .apiKey
@@ -169,6 +170,8 @@ struct ServerSettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
+            .frame(maxWidth: .infinity)
             .background(ZineTheme.paper.ignoresSafeArea())
             .navigationTitle("Settings")
             .onAppear {

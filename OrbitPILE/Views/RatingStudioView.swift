@@ -11,6 +11,7 @@ struct RatingStudioView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var variantID: String
     @State private var scores: [String: Int]
@@ -19,6 +20,10 @@ struct RatingStudioView: View {
     @State private var showVibeHelper: Bool
     @State private var selectedBand: VibeBand? = nil
     @State private var didSave = false
+
+    private var isRegular: Bool {
+        horizontalSizeClass == .regular
+    }
 
     private var module: any RatingModulePlugin {
         appState.module(for: item.moduleID) ?? appState.activeModule
@@ -127,9 +132,11 @@ struct RatingStudioView: View {
                             }
                         )
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, isRegular ? 28 : 16)
                     .padding(.top, 8)
                     .padding(.bottom, 12)
+                    .frame(maxWidth: isRegular ? 980 : .infinity)
+                    .frame(maxWidth: .infinity)
                     .background(ZineTheme.paper)
                     .overlay(alignment: .bottom) {
                         Rectangle().fill(ZineTheme.border).frame(height: 1)
@@ -189,6 +196,10 @@ struct RatingStudioView: View {
                 }
             }
         }
+        .focusable()
+        .onKeyPress { press in
+            handleKeyPress(press)
+        }
         .onChange(of: variantID) { _, newValue in
             let validCriteria = module.criteria(for: newValue)
             if case .criterion(let currentID) = step,
@@ -207,198 +218,44 @@ struct RatingStudioView: View {
 
         return VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .center, spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(ZineTheme.cobaltSolid)
-                                .frame(width: 52, height: 52)
-                            Text(criterion.code)
-                                .font(.title2.weight(.black))
-                                .foregroundStyle(.white)
+                if isRegular {
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 18) {
+                            criterionHeader(for: criterion)
+                            alwaysVisibleGuideCard(for: criterion)
                         }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(criterion.name)
-                                .font(.title2.weight(.heavy))
-                                .foregroundStyle(ZineTheme.ink)
-                            Text(criterion.shortPrompt)
-                                .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                        VStack(alignment: .leading, spacing: 18) {
+                            if showVibeHelper {
+                                vibeHelperSection(for: criterion, currentValue: currentValue, activeBand: activeBand)
+                            }
+                            scoreCard(for: criterion, currentValue: currentValue, activeBand: activeBand)
+                            Text("Keyboard: press 1-9 (0 for 10), arrow keys to move.")
+                                .font(.caption)
                                 .foregroundStyle(ZineTheme.secondaryInk)
+                                .padding(.horizontal, 4)
                         }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                                showGuide.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "questionmark.circle.fill")
-                                    .foregroundStyle(ZineTheme.cobalt)
-                                Text(showGuide ? "Hide guide & questions" : "What does this mean? Examples & tips")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(ZineTheme.cobalt)
-                                Spacer()
-                                Image(systemName: showGuide ? "chevron.up" : "chevron.down")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(ZineTheme.cobalt)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    .padding(.horizontal, 28)
+                    .padding(.top, 24)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 980)
+                    .frame(maxWidth: .infinity)
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        criterionHeader(for: criterion)
+                        collapsibleGuideCard(for: criterion)
+                        if showVibeHelper {
+                            vibeHelperSection(for: criterion, currentValue: currentValue, activeBand: activeBand)
                         }
-                        .buttonStyle(.plain)
-
-                        if showGuide {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(criterion.plainExplanation)
-                                    .font(.subheadline)
-                                    .foregroundStyle(ZineTheme.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "leaf.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(ZineTheme.teal)
-                                        .padding(.top, 2)
-                                    Text(criterion.notToOverthink)
-                                        .font(.footnote.weight(.medium))
-                                        .foregroundStyle(ZineTheme.secondaryInk)
-                                }
-
-                                Divider().overlay(ZineTheme.border)
-
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(criterion.reflectionQuestions, id: \.self) { question in
-                                        HStack(alignment: .top, spacing: 8) {
-                                            Image(systemName: "circle.fill")
-                                                .font(.system(size: 5))
-                                                .foregroundStyle(ZineTheme.cobalt)
-                                                .padding(.top, 6)
-                                            Text(question)
-                                                .font(.footnote)
-                                                .foregroundStyle(ZineTheme.ink)
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.bottom, 6)
-                        }
+                        scoreCard(for: criterion, currentValue: currentValue, activeBand: activeBand)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .zineCard()
-
-                    if showVibeHelper {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("Narrow it down first")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(ZineTheme.ink)
-                                Spacer()
-                                Text("Optional")
-                                    .font(.caption)
-                                    .foregroundStyle(ZineTheme.secondaryInk)
-                            }
-
-                            HStack(spacing: 8) {
-                                ForEach(VibeBand.allCases) { band in
-                                    let copy = criterion.vibeCopy(for: band)
-                                    let isSelected = activeBand == band
-                                    let bandTint = ZineTheme.bandColor(band)
-
-                                    Button {
-                                        HapticEngine.bandSnap(enabled: appState.hapticsEnabled)
-                                        selectedBand = band
-                                        if let existing = currentValue, band.contains(existing) {
-                                            // Keep fine-tuned value inside this band
-                                        } else {
-                                            scores[criterion.id] = band.defaultScore
-                                            persistDraftNow()
-                                        }
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(band.rangeLabel)
-                                                .font(.caption2.weight(.heavy))
-                                                .monospacedDigit()
-                                                .foregroundStyle(isSelected ? .white : bandTint)
-                                            Text(copy.title)
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(isSelected ? .white : ZineTheme.ink)
-                                                .lineLimit(2)
-                                                .minimumScaleFactor(0.85)
-                                                .multilineTextAlignment(.leading)
-                                        }
-                                        .padding(10)
-                                        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
-                                        .background(isSelected ? bandTint : ZineTheme.card)
-                                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                                .strokeBorder(isSelected ? bandTint : ZineTheme.border, lineWidth: isSelected ? 2 : 1.25)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .firstTextBaseline) {
-                            if let value = currentValue {
-                                Text("\(value)")
-                                    .font(.system(.largeTitle, design: .rounded).weight(.black))
-                                    .monospacedDigit()
-                                    .foregroundStyle(ZineTheme.scoreColor(value))
-                                Text("/ 10")
-                                    .font(.headline.weight(.bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(ZineTheme.secondaryInk)
-                            } else {
-                                Text("Slide or tap a number")
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(ZineTheme.cobalt)
-                            }
-                            Spacer()
-                            if let value = currentValue {
-                                Text(VibeBand.band(for: value).rangeLabel + " band")
-                                    .font(.caption.weight(.bold))
-                                    .monospacedDigit()
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .foregroundStyle(ZineTheme.scoreColor(value))
-                                    .background(ZineTheme.scoreColor(value).opacity(0.14))
-                                    .clipShape(Capsule())
-                            }
-                        }
-
-                        Text(
-                            currentValue.map { criterion.anchor(for: $0) }
-                                ?? "Slide or tap a number from 1 to 10 below to see what each score feels like."
-                        )
-                        .font(.body.weight(currentValue != nil ? .medium : .regular))
-                        .foregroundStyle(currentValue != nil ? ZineTheme.ink : ZineTheme.secondaryInk)
-                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                        GesturalScoreTrack(
-                            value: currentValue,
-                            highlightedBand: activeBand,
-                            hapticsEnabled: appState.hapticsEnabled,
-                            slotName: criterion.name
-                        ) { newValue in
-                            scores[criterion.id] = newValue
-                            selectedBand = VibeBand.band(for: newValue)
-                            persistDraftNow()
-                        }
-                    }
-                    .padding(16)
-                    .zineCard()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 20)
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 60)
@@ -413,6 +270,7 @@ struct RatingStudioView: View {
                     }
             )
 
+            // Bottom step navigation bar
             HStack(spacing: 12) {
                 Button {
                     if let prev = prevCriterion {
@@ -456,14 +314,273 @@ struct RatingStudioView: View {
                 .buttonStyle(.plain)
                 .disabled(scores[criterion.id] == nil)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, isRegular ? 28 : 16)
             .padding(.top, 10)
             .padding(.bottom, 14)
+            .frame(maxWidth: isRegular ? 980 : .infinity)
+            .frame(maxWidth: .infinity)
             .background(ZineTheme.paper)
             .overlay(alignment: .top) {
                 Rectangle().fill(ZineTheme.border).frame(height: 1)
             }
         }
+    }
+
+    private func criterionHeader(for criterion: RatingCriterion) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(ZineTheme.cobaltSolid)
+                    .frame(width: isRegular ? 56 : 52, height: isRegular ? 56 : 52)
+                Text(criterion.code)
+                    .font(.title2.weight(.black))
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(criterion.name)
+                    .font(.title2.weight(.heavy))
+                    .foregroundStyle(ZineTheme.ink)
+                Text(criterion.shortPrompt)
+                    .font(.subheadline)
+                    .foregroundStyle(ZineTheme.secondaryInk)
+            }
+        }
+    }
+
+    private func alwaysVisibleGuideCard(for criterion: RatingCriterion) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "questionmark.circle.fill")
+                    .foregroundStyle(ZineTheme.cobalt)
+                Text("What this measures")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ZineTheme.cobalt)
+            }
+
+            guideContentBody(for: criterion)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .zineCard()
+    }
+
+    private func collapsibleGuideCard(for criterion: RatingCriterion) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    showGuide.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "questionmark.circle.fill")
+                        .foregroundStyle(ZineTheme.cobalt)
+                    Text(showGuide ? "Hide guide & questions" : "What does this mean? Examples & tips")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ZineTheme.cobalt)
+                    Spacer()
+                    Image(systemName: showGuide ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ZineTheme.cobalt)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showGuide {
+                guideContentBody(for: criterion)
+                    .padding(.bottom, 6)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .zineCard()
+    }
+
+    private func guideContentBody(for criterion: RatingCriterion) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(criterion.plainExplanation)
+                .font(.subheadline)
+                .foregroundStyle(ZineTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "leaf.fill")
+                    .font(.caption)
+                    .foregroundStyle(ZineTheme.teal)
+                    .padding(.top, 2)
+                Text(criterion.notToOverthink)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(ZineTheme.secondaryInk)
+            }
+
+            Divider().overlay(ZineTheme.border)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(criterion.reflectionQuestions, id: \.self) { question in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 5))
+                            .foregroundStyle(ZineTheme.cobalt)
+                            .padding(.top, 6)
+                        Text(question)
+                            .font(.footnote)
+                            .foregroundStyle(ZineTheme.ink)
+                    }
+                }
+            }
+        }
+    }
+
+    private func vibeHelperSection(
+        for criterion: RatingCriterion,
+        currentValue: Int?,
+        activeBand: VibeBand?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Narrow it down first")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ZineTheme.ink)
+                Spacer()
+                Text("Optional")
+                    .font(.caption)
+                    .foregroundStyle(ZineTheme.secondaryInk)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(VibeBand.allCases) { band in
+                    let copy = criterion.vibeCopy(for: band)
+                    let isSelected = activeBand == band
+                    let bandTint = ZineTheme.bandColor(band)
+
+                    Button {
+                        HapticEngine.bandSnap(enabled: appState.hapticsEnabled)
+                        selectedBand = band
+                        if let existing = currentValue, band.contains(existing) {
+                            // Keep fine-tuned value inside this band
+                        } else {
+                            scores[criterion.id] = band.defaultScore
+                            persistDraftNow()
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(band.rangeLabel)
+                                .font(.caption2.weight(.heavy))
+                                .monospacedDigit()
+                                .foregroundStyle(isSelected ? .white : bandTint)
+                            Text(copy.title)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(isSelected ? .white : ZineTheme.ink)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.85)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
+                        .background(isSelected ? bandTint : ZineTheme.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(isSelected ? bandTint : ZineTheme.border, lineWidth: isSelected ? 2 : 1.25)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func scoreCard(
+        for criterion: RatingCriterion,
+        currentValue: Int?,
+        activeBand: VibeBand?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                if let value = currentValue {
+                    Text("\(value)")
+                        .font(.system(.largeTitle, design: .rounded).weight(.black))
+                        .monospacedDigit()
+                        .foregroundStyle(ZineTheme.scoreColor(value))
+                    Text("/ 10")
+                        .font(.headline.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(ZineTheme.secondaryInk)
+                } else {
+                    Text("Slide or tap a number")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(ZineTheme.cobalt)
+                }
+                Spacer()
+                if let value = currentValue {
+                    Text(VibeBand.band(for: value).rangeLabel + " band")
+                        .font(.caption.weight(.bold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(ZineTheme.scoreColor(value))
+                        .background(ZineTheme.scoreColor(value).opacity(0.14))
+                        .clipShape(Capsule())
+                }
+            }
+
+            Text(
+                currentValue.map { criterion.anchor(for: $0) }
+                    ?? "Slide or tap a number from 1 to 10 below to see what each score feels like."
+            )
+            .font(.body.weight(currentValue != nil ? .medium : .regular))
+            .foregroundStyle(currentValue != nil ? ZineTheme.ink : ZineTheme.secondaryInk)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+
+            GesturalScoreTrack(
+                value: currentValue,
+                highlightedBand: activeBand,
+                hapticsEnabled: appState.hapticsEnabled,
+                slotName: criterion.name
+            ) { newValue in
+                scores[criterion.id] = newValue
+                selectedBand = VibeBand.band(for: newValue)
+                persistDraftNow()
+            }
+        }
+        .padding(16)
+        .zineCard()
+    }
+
+    private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        guard !didSave, case .criterion(let id) = step,
+              let criterion = module.criterion(id: id, variantID: variantID) else {
+            return .ignored
+        }
+
+        if let char = press.characters.first, press.modifiers.isEmpty {
+            if let digit = char.wholeNumberValue {
+                let score = digit == 0 ? 10 : digit
+                scores[criterion.id] = score
+                selectedBand = VibeBand.band(for: score)
+                HapticEngine.stampPress(enabled: appState.hapticsEnabled)
+                persistDraftNow()
+                return .handled
+            }
+        }
+
+        switch press.key {
+        case .leftArrow:
+            if let prev = module.previousCriterion(before: criterion.id, variantID: variantID) {
+                jumpTo(criterionID: prev.id)
+                return .handled
+            }
+        case .rightArrow, .return:
+            if scores[criterion.id] != nil {
+                goNext(from: criterion)
+                return .handled
+            }
+        default:
+            break
+        }
+        return .ignored
     }
 
     private func isLastCriterion(_ criterion: RatingCriterion) -> Bool {

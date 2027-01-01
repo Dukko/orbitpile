@@ -12,8 +12,13 @@ struct RatingRevealView: View {
     let onDone: () -> Void
     let onRateNext: (MediaItem) -> Void
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var isSaving = false
     @State private var saveError: String?
+
+    private var isRegular: Bool {
+        horizontalSizeClass == .regular
+    }
 
     private var criteria: [RatingCriterion] {
         module.criteria(for: variantID)
@@ -54,148 +59,174 @@ struct RatingRevealView: View {
             VStack(spacing: 14) {
                 if didSave {
                     savedCelebration
+                        .frame(maxWidth: isRegular ? 520 : .infinity)
+                        .frame(maxWidth: .infinity)
+                } else if isRegular {
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(spacing: 16) {
+                            scoreHeroCard
+                            errorBannerIfNeeded
+                            saveButton
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        criteriaSummaryColumn
+                            .frame(maxWidth: .infinity)
+                    }
+                    .frame(maxWidth: 940)
+                    .frame(maxWidth: .infinity)
                 } else {
-                    reviewContent
+                    VStack(spacing: 14) {
+                        scoreHeroCard
+                        criteriaSummaryColumn
+                        errorBannerIfNeeded
+                        saveButton
+                    }
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .padding(.bottom, 24)
+            .padding(.horizontal, isRegular ? 28 : 18)
+            .padding(.top, isRegular ? 24 : 14)
+            .padding(.bottom, 28)
         }
     }
 
-    private var reviewContent: some View {
-        VStack(spacing: 14) {
-            VStack(spacing: 8) {
-                Text("Your \(module.systemName) Score")
+    private var scoreHeroCard: some View {
+        VStack(spacing: 10) {
+            Text("Your \(module.systemName) Score")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ZineTheme.cobalt)
+
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(RatingEngine.formattedScore(computedScore))
+                    .font(.system(size: isRegular ? 60 : 48, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(ZineTheme.ink)
+                Text("/ 10")
+                    .font(.title3.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(ZineTheme.secondaryInk)
+            }
+
+            StarRatingView(stars: computedStars, size: isRegular ? .title2 : .title3, tint: ZineTheme.coral)
+
+            Text(starDestinationLabel)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ZineTheme.coral)
+
+            Text("Average rounded to a whole number, then halved into 0.5–5 stars.")
+                .font(.caption)
+                .foregroundStyle(ZineTheme.secondaryInk)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, isRegular ? 26 : 16)
+        .padding(.horizontal, 18)
+        .zineHeroCard()
+        .padding(.trailing, 4)
+        .padding(.bottom, 4)
+    }
+
+    private var criteriaSummaryColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Tap any letter to adjust")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(ZineTheme.cobalt)
+                Spacer()
+                Text(variantDisplayName)
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .foregroundStyle(ZineTheme.cobalt)
+                    .background(ZineTheme.cobaltTint)
+                    .clipShape(Capsule())
+            }
 
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(RatingEngine.formattedScore(computedScore))
-                        .font(.system(size: 48, weight: .black, design: .rounded))
-                        .monospacedDigit()
+            VStack(spacing: isRegular ? 8 : 6) {
+                ForEach(criteria) { criterion in
+                    let score = scores[criterion.id] ?? 0
+                    Button {
+                        onEditCriterion(criterion.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(criterion.code)
+                                .font(.caption.weight(.black))
+                                .frame(width: 28, height: 28)
+                                .foregroundStyle(.white)
+                                .background(ZineTheme.scoreColor(score))
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                            Text(criterion.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(ZineTheme.ink)
+
+                            Spacer()
+
+                            Text("\(score)")
+                                .font(.headline.weight(.heavy))
+                                .monospacedDigit()
+                                .foregroundStyle(ZineTheme.ink)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ZineTheme.secondaryInk)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, isRegular ? 10 : 7)
+                        .zineCard()
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var errorBannerIfNeeded: some View {
+        if let saveError {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(ZineTheme.coral)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(saveError)
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(ZineTheme.ink)
-                    Text("/ 10")
-                        .font(.title3.weight(.bold))
-                        .monospacedDigit()
+                    Text("Your scores are still safely saved as a draft.")
+                        .font(.caption)
                         .foregroundStyle(ZineTheme.secondaryInk)
                 }
-
-                StarRatingView(stars: computedStars, size: .title3, tint: ZineTheme.coral)
-
-                Text(starDestinationLabel)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(ZineTheme.coral)
-
-                Text("Average rounded to a whole number, then halved into 0.5–5 stars.")
-                    .font(.caption)
-                    .foregroundStyle(ZineTheme.secondaryInk)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 8)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .padding(.horizontal, 16)
-            .zineHeroCard()
-            .padding(.trailing, 4)
-            .padding(.bottom, 4)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Tap any letter to adjust")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(ZineTheme.cobalt)
-                    Spacer()
-                    Text(variantDisplayName)
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(ZineTheme.cobalt)
-                        .background(ZineTheme.cobaltTint)
-                        .clipShape(Capsule())
-                }
-
-                VStack(spacing: 6) {
-                    ForEach(criteria) { criterion in
-                        let score = scores[criterion.id] ?? 0
-                        Button {
-                            onEditCriterion(criterion.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text(criterion.code)
-                                    .font(.caption.weight(.black))
-                                    .frame(width: 28, height: 28)
-                                    .foregroundStyle(.white)
-                                    .background(ZineTheme.scoreColor(score))
-                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                                Text(criterion.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(ZineTheme.ink)
-
-                                Spacer()
-
-                                Text("\(score)")
-                                    .font(.headline.weight(.heavy))
-                                    .monospacedDigit()
-                                    .foregroundStyle(ZineTheme.ink)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(ZineTheme.secondaryInk)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .zineCard()
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            if let saveError {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(ZineTheme.coral)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(saveError)
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(ZineTheme.ink)
-                        Text("Your scores are still safely saved as a draft.")
-                            .font(.caption)
-                            .foregroundStyle(ZineTheme.secondaryInk)
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(ZineTheme.coralTint)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(ZineTheme.coral, lineWidth: 1.25)
-                )
-            }
-
-            Button {
-                Task { await submitRating() }
-            } label: {
-                HStack(spacing: 8) {
-                    if isSaving {
-                        ProgressView().tint(.white)
-                    } else {
-                        Image(systemName: "checkmark.seal.fill")
-                    }
-                    Text(saveButtonTitle)
-                        .font(.headline.weight(.bold))
-                }
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .foregroundStyle(.white)
-                .background(ZineTheme.coralSolid)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(isSaving || !isComplete)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ZineTheme.coralTint)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(ZineTheme.coral, lineWidth: 1.25)
+            )
         }
+    }
+
+    private var saveButton: some View {
+        Button {
+            Task { await submitRating() }
+        } label: {
+            HStack(spacing: 8) {
+                if isSaving {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "checkmark.seal.fill")
+                }
+                Text(saveButtonTitle)
+                    .font(.headline.weight(.bold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .foregroundStyle(.white)
+            .background(ZineTheme.coralSolid)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving || !isComplete)
     }
 
     private var savedCelebration: some View {

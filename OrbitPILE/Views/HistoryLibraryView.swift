@@ -20,9 +20,16 @@ enum HistoryFilter: String, CaseIterable, Identifiable {
 
 struct HistoryLibraryView: View {
     @Bindable var appState: AppState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     @State private var searchText = ""
     @State private var filter: HistoryFilter = .all
-    @State private var selectedItem: MediaItem?
+    @State private var selectedSheetItem: MediaItem?
+    @State private var selectedInlineItemID: String?
+
+    private var isRegular: Bool {
+        horizontalSizeClass == .regular
+    }
 
     private var activeModule: any RatingModulePlugin {
         appState.activeModule
@@ -53,53 +60,21 @@ struct HistoryLibraryView: View {
         }
     }
 
+    private var resolvedInlineItem: MediaItem? {
+        if let id = selectedInlineItemID, let match = filteredItems.first(where: { $0.id == id }) {
+            return match
+        }
+        return filteredItems.first
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if appState.enabledModules.count > 1 {
-                        ModuleSwitcherBar(appState: appState)
-                    }
-
-                    Picker("Filter \(activeModule.itemNounPlural)", selection: $filter) {
-                        ForEach(availableFilters) { option in
-                            Text(option.label(systemName: activeModule.systemName)).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.bottom, 4)
-
-                    if filteredItems.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.title2)
-                                .foregroundStyle(ZineTheme.secondaryInk)
-                            Text("No \(activeModule.itemNounPlural) match this filter")
-                                .font(.headline)
-                                .foregroundStyle(ZineTheme.ink)
-                            Text("Try switching filters or clearing your search.")
-                                .font(.subheadline)
-                                .foregroundStyle(ZineTheme.secondaryInk)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
-                        .zineCard()
-                    } else {
-                        LazyVStack(spacing: 10) {
-                            ForEach(filteredItems) { item in
-                                Button {
-                                    selectedItem = item
-                                } label: {
-                                    historyRow(item)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+            GeometryReader { geo in
+                if isRegular && geo.size.width >= 760 {
+                    inlineSplitView(totalWidth: geo.size.width)
+                } else {
+                    singleColumnList
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 28)
             }
             .background(ZineTheme.paper.ignoresSafeArea())
             .navigationTitle("History")
@@ -107,18 +82,132 @@ struct HistoryLibraryView: View {
             .refreshable {
                 await appState.loadActiveModule()
             }
-            .sheet(item: $selectedItem) { item in
+            .sheet(item: $selectedSheetItem) { item in
                 BookRatingDetailSheet(appState: appState, item: item)
             }
             .onChange(of: appState.activeModuleID) { _, _ in
                 if !availableFilters.contains(filter) {
                     filter = .all
                 }
+                selectedInlineItemID = filteredItems.first?.id
             }
         }
     }
 
-    private func historyRow(_ item: MediaItem) -> some View {
+    private func inlineSplitView(totalWidth: CGFloat) -> some View {
+        let listWidth = min(400, totalWidth * 0.44)
+
+        return HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    filterPicker
+
+                    if filteredItems.isEmpty {
+                        emptyState
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(filteredItems) { item in
+                                let isSelected = resolvedInlineItem?.id == item.id
+                                Button {
+                                    HapticEngine.stepTick(enabled: appState.hapticsEnabled)
+                                    selectedInlineItemID = item.id
+                                } label: {
+                                    historyRow(item, isHighlighted: isSelected)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 28)
+            }
+            .frame(width: listWidth)
+
+            Rectangle()
+                .fill(ZineTheme.border)
+                .frame(width: 1)
+
+            Group {
+                if let item = resolvedInlineItem {
+                    MediaRatingDetailContent(appState: appState, item: item)
+                        .id(item.id)
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: activeModule.sfSymbol)
+                            .font(.largeTitle)
+                            .foregroundStyle(ZineTheme.secondaryInk.opacity(0.6))
+                        Text("Select \(activeModule.itemNounSingular == "book" ? "a book" : "an item") to inspect")
+                            .font(.headline)
+                            .foregroundStyle(ZineTheme.secondaryInk)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(ZineTheme.paper)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var singleColumnList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if appState.enabledModules.count > 1 && !isRegular {
+                    ModuleSwitcherBar(appState: appState)
+                }
+
+                filterPicker
+
+                if filteredItems.isEmpty {
+                    emptyState
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(filteredItems) { item in
+                            Button {
+                                selectedSheetItem = item
+                            } label: {
+                                historyRow(item, isHighlighted: false)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+    }
+
+    private var filterPicker: some View {
+        Picker("Filter \(activeModule.itemNounPlural)", selection: $filter) {
+            ForEach(availableFilters) { option in
+                Text(option.label(systemName: activeModule.systemName)).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.bottom, 4)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(ZineTheme.secondaryInk)
+            Text("No \(activeModule.itemNounPlural) match this filter")
+                .font(.headline)
+                .foregroundStyle(ZineTheme.ink)
+            Text("Try switching filters or clearing your search.")
+                .font(.subheadline)
+                .foregroundStyle(ZineTheme.secondaryInk)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .zineCard()
+    }
+
+    private func historyRow(_ item: MediaItem, isHighlighted: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 MediaCoverView(item: item, client: appState.liveClient, width: 48, height: 70, cornerRadius: 7)
@@ -179,6 +268,11 @@ struct HistoryLibraryView: View {
             }
         }
         .padding(12)
-        .zineCard()
+        .background(isHighlighted ? ZineTheme.cobaltTint.opacity(0.45) : ZineTheme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(isHighlighted ? ZineTheme.cobalt : ZineTheme.border, lineWidth: isHighlighted ? 2 : 1.5)
+        )
     }
 }

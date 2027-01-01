@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ToRateQueueView: View {
     @Bindable var appState: AppState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showAddSheet = false
 
     private var activeModule: any RatingModulePlugin {
@@ -12,11 +13,25 @@ struct ToRateQueueView: View {
         activeModule.id == BooksModulePlugin.moduleID
     }
 
+    private var isRegular: Bool {
+        horizontalSizeClass == .regular
+    }
+
+    private var gridColumns: [GridItem] {
+        if isRegular {
+            return [
+                GridItem(.flexible(), spacing: 14),
+                GridItem(.flexible(), spacing: 14),
+            ]
+        }
+        return [GridItem(.flexible())]
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if appState.enabledModules.count > 1 {
+                VStack(alignment: .leading, spacing: 22) {
+                    if appState.enabledModules.count > 1 && !isRegular {
                         ModuleSwitcherBar(appState: appState)
                     }
 
@@ -45,41 +60,47 @@ struct ToRateQueueView: View {
                         queueSection(title: "Upgrade Stars to \(activeModule.systemName)", items: upgrades, style: .starsOnly)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 28)
+                .padding(.horizontal, isRegular ? 28 : 18)
+                .padding(.top, isRegular ? 12 : 8)
+                .padding(.bottom, 32)
+                .frame(maxWidth: isRegular ? 960 : .infinity)
+                .frame(maxWidth: .infinity)
             }
             .background(ZineTheme.paper.ignoresSafeArea())
             .navigationTitle("To Rate")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 8) {
-                        if activeModule.supportsManualAdd {
-                            Button {
-                                showAddSheet = true
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.body.weight(.bold))
-                                    .foregroundStyle(ZineTheme.cobalt)
+                if activeModule.supportsManualAdd || !isRegular {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        HStack(spacing: 8) {
+                            if activeModule.supportsManualAdd {
+                                Button {
+                                    showAddSheet = true
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.body.weight(.bold))
+                                        .foregroundStyle(ZineTheme.cobalt)
+                                }
+                                .accessibilityLabel("Add \(activeModule.itemNounSingular)")
                             }
-                            .accessibilityLabel("Add \(activeModule.itemNounSingular)")
-                        }
 
-                        Button {
-                            appState.selectedTab = .server
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(statusDotColor)
-                                    .frame(width: 7, height: 7)
-                                Text(statusBadgeLabel)
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(ZineTheme.cobalt)
+                            if !isRegular {
+                                Button {
+                                    appState.selectedTab = .server
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(statusDotColor)
+                                            .frame(width: 7, height: 7)
+                                        Text(statusBadgeLabel)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(ZineTheme.cobalt)
+                                    }
+                                    .padding(.horizontal, 4)
+                                }
+                                .accessibilityLabel("Status: \(statusBadgeLabel). Opens Settings.")
                             }
-                            .padding(.horizontal, 4)
                         }
-                        .accessibilityLabel("Status: \(statusBadgeLabel). Opens Settings.")
                     }
                 }
             }
@@ -138,30 +159,47 @@ struct ToRateQueueView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 14) {
-                MediaCoverView(item: item, client: appState.liveClient, width: 78, height: 114, cornerRadius: 9)
+            HStack(alignment: .top, spacing: isRegular ? 18 : 14) {
+                MediaCoverView(
+                    item: item,
+                    client: appState.liveClient,
+                    width: isRegular ? 92 : 78,
+                    height: isRegular ? 134 : 114,
+                    cornerRadius: 9
+                )
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(item.displayTitle)
-                        .font(.title3.weight(.heavy))
+                        .font((isRegular ? Font.title2 : Font.title3).weight(.heavy))
                         .foregroundStyle(ZineTheme.ink)
                         .lineLimit(3)
 
                     Text(item.displaySubtitle)
-                        .font(.subheadline)
+                        .font(isRegular ? .body : .subheadline)
                         .foregroundStyle(ZineTheme.secondaryInk)
                         .lineLimit(2)
 
                     FlowMetaRow(items: metadataChips(for: item, draft: draft, totalSteps: criteria.count))
+
+                    if isRegular {
+                        MiniRatingStrip(
+                            criteria: criteria,
+                            scores: scores,
+                            activeCriterionID: draft?.currentCriterionID ?? criteria.first?.id
+                        )
+                        .padding(.top, 4)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            MiniRatingStrip(
-                criteria: criteria,
-                scores: scores,
-                activeCriterionID: draft?.currentCriterionID ?? criteria.first?.id
-            )
+            if !isRegular {
+                MiniRatingStrip(
+                    criteria: criteria,
+                    scores: scores,
+                    activeCriterionID: draft?.currentCriterionID ?? criteria.first?.id
+                )
+            }
 
             Button {
                 HapticEngine.stampPress(enabled: appState.hapticsEnabled)
@@ -185,7 +223,7 @@ struct ToRateQueueView: View {
             .buttonStyle(.plain)
             .accessibilityHint("Opens the step-by-step \(activeModule.systemName) rating flow for \(item.displayTitle).")
         }
-        .padding(18)
+        .padding(isRegular ? 22 : 18)
         .zineHeroCard()
         .padding(.trailing, 4)
         .padding(.bottom, 4)
@@ -226,7 +264,7 @@ struct ToRateQueueView: View {
             }
             .padding(.horizontal, 2)
 
-            VStack(spacing: 10) {
+            LazyVGrid(columns: gridColumns, spacing: isRegular ? 14 : 10) {
                 ForEach(items) { item in
                     Button {
                         HapticEngine.stepTick(enabled: appState.hapticsEnabled)
@@ -242,29 +280,29 @@ struct ToRateQueueView: View {
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
 
-                                Text(rowSubtitle(for: item))
+                                Text(item.displaySubtitle)
                                     .font(.footnote)
                                     .foregroundStyle(ZineTheme.secondaryInk)
                                     .lineLimit(1)
+                                if let finished = item.finishedLabel {
+                                    Text(finished)
+                                        .font(.caption)
+                                        .foregroundStyle(ZineTheme.secondaryInk.opacity(0.85))
+                                        .lineLimit(1)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                             rowBadge(for: item, style: style)
                         }
                         .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: isRegular ? 92 : nil, alignment: .leading)
                         .zineCard()
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-    }
-
-    private func rowSubtitle(for item: MediaItem) -> String {
-        if let finished = item.finishedLabel {
-            return "\(item.displaySubtitle) · \(finished)"
-        }
-        return item.displaySubtitle
     }
 
     @ViewBuilder
