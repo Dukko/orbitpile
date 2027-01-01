@@ -121,16 +121,7 @@ struct ReadingHistoryItem: Codable, Identifiable, Equatable, Sendable {
     }
 
     var finishedLabel: String? {
-        guard let endedOn, !endedOn.isEmpty else { return nil }
-        let input = DateFormatter()
-        input.locale = Locale(identifier: "en_US_POSIX")
-        input.dateFormat = "yyyy-MM-dd"
-        guard let date = input.date(from: String(endedOn.prefix(10))) else {
-            return endedOn
-        }
-        let output = DateFormatter()
-        output.dateFormat = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
-        return output.string(from: date)
+        MediaDateFormat.shortLabel(from: endedOn)
     }
 
     var starsChangedByHand: Bool {

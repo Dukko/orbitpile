@@ -31,7 +31,7 @@ struct MediaRatingDetailContent: View {
                             .font(.subheadline)
                             .foregroundStyle(ZineTheme.secondaryInk)
                         if let finished = currentItem.finishedLabel {
-                            Text("Finished \(finished)")
+                            Text("\(currentItem.activityVerb) \(finished)")
                                 .font(.caption)
                                 .foregroundStyle(ZineTheme.secondaryInk)
                         }

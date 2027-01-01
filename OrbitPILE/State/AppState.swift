@@ -33,7 +33,6 @@ final class AppState {
     var drafts: [Int: CawpileDraft] = [:]
     var isLoading = false
     var errorMessage: String?
-    var activeRatingItem: ReadingHistoryItem?
     var activeRatingMediaItem: MediaItem?
     var statusBanner: String?
     var bookOrbitStatusMessage: String?
@@ -186,7 +185,6 @@ final class AppState {
             }
             if activeRatingMediaItem?.moduleID == id {
                 activeRatingMediaItem = nil
-                activeRatingItem = nil
             }
             return true
         }
@@ -278,37 +276,6 @@ final class AppState {
 
     func nextUnratedAfterCurrent(in moduleID: String) -> MediaItem? {
         draftItems(for: moduleID).first ?? unratedItems(for: moduleID).first
-    }
-
-    // MARK: - Derived Books Queues (kept for backwards compatibility)
-
-    var draftItems: [ReadingHistoryItem] {
-        items.filter { drafts[$0.id] != nil }
-            .sorted { (drafts[$0.id]?.updatedAt ?? .distantPast) > (drafts[$1.id]?.updatedAt ?? .distantPast) }
-    }
-
-    var unratedItems: [ReadingHistoryItem] {
-        items.filter { $0.isUnrated && drafts[$0.id] == nil }
-    }
-
-    var starsOnlyItems: [ReadingHistoryItem] {
-        items.filter { $0.isStarsOnly && drafts[$0.id] == nil }
-    }
-
-    var cawpileRatedItems: [ReadingHistoryItem] {
-        items.filter(\.hasCawpile)
-    }
-
-    var featuredNextItem: ReadingHistoryItem? {
-        draftItems.first ?? unratedItems.first ?? starsOnlyItems.first
-    }
-
-    var nextUnratedAfterCurrent: ReadingHistoryItem? {
-        draftItems.first ?? unratedItems.first
-    }
-
-    var totalQueueCount: Int {
-        draftItems.count + unratedItems.count
     }
 
     // MARK: - Lifecycle & Loading
@@ -721,10 +688,6 @@ final class AppState {
         let trimmedSubtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDetail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-
         let palette = Self.coverPalettes[abs(trimmedTitle.hashValue) % Self.coverPalettes.count]
         let chips = trimmedDetail
             .split(separator: ",")
@@ -737,7 +700,7 @@ final class AppState {
             title: trimmedTitle.isEmpty ? "Untitled \(plugin.itemNounSingular.capitalized)" : trimmedTitle,
             subtitle: trimmedSubtitle.isEmpty ? "Added manually" : trimmedSubtitle,
             metadataChips: Array(chips.prefix(3)),
-            completedOn: formatter.string(from: Date()),
+            completedOn: MediaDateFormat.isoDay(),
             mediaKindSymbol: plugin.sfSymbol,
             demoCoverStyle: DemoCoverStyle(
                 spineHex: palette.spine,
@@ -759,17 +722,6 @@ final class AppState {
 
     func startRating(_ item: MediaItem) {
         activeRatingMediaItem = item
-        if let book = item.bookOrbitItem {
-            activeRatingItem = book
-        } else {
-            activeRatingItem = nil
-        }
-    }
-
-    func startRating(_ item: ReadingHistoryItem) {
-        let media = BooksModulePlugin.mediaItem(from: item)
-        activeRatingItem = item
-        activeRatingMediaItem = media
     }
 
     func saveDraft(

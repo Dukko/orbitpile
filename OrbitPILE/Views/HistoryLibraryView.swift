@@ -225,7 +225,7 @@ struct HistoryLibraryView: View {
                         .lineLimit(1)
 
                     if let finished = item.finishedLabel {
-                        Text("Finished \(finished)")
+                        Text("\(item.activityVerb) \(finished)")
                             .font(.caption)
                             .foregroundStyle(ZineTheme.secondaryInk)
                     }

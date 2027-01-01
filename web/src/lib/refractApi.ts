@@ -138,8 +138,9 @@ export async function fetchRefractMovies(
       const histPage = (await histRes.json()) as RefractHistoryPage;
       for (const play of histPage.data) {
         const id = play.movie?.ids?.refract;
-        if (id && !watchedDates[id] && play.watched_at?.local) {
-          watchedDates[id] = play.watched_at.local.slice(0, 10);
+        const local = play.watched_at?.local;
+        if (id && local && (!watchedDates[id] || local > watchedDates[id])) {
+          watchedDates[id] = local;
         }
       }
       if (histPage.has_more && histPage.next_cursor) historyCursor = histPage.next_cursor;
@@ -169,7 +170,16 @@ export async function fetchRefractMovies(
     // best-effort
   }
 
-  return allMovies.map((entry) => {
+  const sortedMovies = [...allMovies].sort((a, b) => {
+    const aKey = watchedDates[a.ids.refract] || a.updated_at || '';
+    const bKey = watchedDates[b.ids.refract] || b.updated_at || '';
+    if (aKey !== bKey) return aKey < bKey ? 1 : -1;
+    const aTitle = a.title || a.original_title || '';
+    const bTitle = b.title || b.original_title || '';
+    return aTitle.localeCompare(bTitle);
+  });
+
+  return sortedMovies.map((entry) => {
     const refractId = entry.ids.refract;
     const remoteVal = remoteRatings[refractId];
     const stars = remoteVal !== undefined ? starsFromRefractValue(remoteVal) : null;
@@ -179,6 +189,7 @@ export async function fetchRefractMovies(
     const chips: string[] = [];
     if (entry.year) chips.push(String(entry.year));
     if (entry.is_anime) chips.push('Anime');
+    const rawDate = watchedDates[refractId] ?? entry.updated_at;
 
     return {
       id: `refract-movie-${refractId}`,
@@ -186,7 +197,7 @@ export async function fetchRefractMovies(
       title,
       subtitle: entry.year ? String(entry.year) : 'Refract Movie',
       metadataChips: chips,
-      completedOn: watchedDates[refractId] ?? entry.updated_at?.slice(0, 10) ?? null,
+      completedOn: rawDate ? rawDate.slice(0, 10) : null,
       mediaKind: 'movie',
       existingStars: stars,
       rating: localBreakdown,

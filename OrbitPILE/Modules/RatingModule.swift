@@ -136,22 +136,45 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
         rating == nil && effectiveStars != nil
     }
 
-    var finishedLabel: String? {
-        guard let completedOn, !completedOn.isEmpty else { return nil }
-        let input = DateFormatter()
-        input.locale = Locale(identifier: "en_US_POSIX")
-        input.dateFormat = "yyyy-MM-dd"
-        guard let date = input.date(from: String(completedOn.prefix(10))) else {
-            return completedOn
+    var activityVerb: String {
+        switch moduleID {
+        case VideoGamesModulePlugin.moduleID: return "Played"
+        case MoviesModulePlugin.moduleID: return "Watched"
+        default: return "Finished"
         }
-        let output = DateFormatter()
-        output.dateFormat = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
-        return output.string(from: date)
+    }
+
+    var finishedLabel: String? {
+        MediaDateFormat.shortLabel(from: completedOn)
     }
 
     var starsChangedByHand: Bool {
         guard let rating, let effectiveStars else { return false }
         return effectiveStars != RatingEngine.stars(for: rating.score)
+    }
+}
+
+enum MediaDateFormat {
+    static func shortLabel(from raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let parts = raw.prefix(10).split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]),
+              let date = Calendar.current.date(from: DateComponents(year: year, month: month, day: day))
+        else {
+            return raw
+        }
+        if Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    static func isoDay(from date: Date = Date()) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 1, parts.day ?? 1)
     }
 }
 

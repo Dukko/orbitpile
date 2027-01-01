@@ -396,7 +396,8 @@ final class RefractClientTests: XCTestCase {
         let pagedClient = RefractClient(apiKey: "rfk_test_123", session: makeSession())
         let movies = try await pagedClient.fetchCompletedMovies()
         XCTAssertEqual(movieCursors, [nil, "mov-p2"])
-        XCTAssertEqual(movies.map(\.refractID), ["m1", "m2"])
+        XCTAssertEqual(movies.map(\.refractID), ["m2", "m1"])
+        XCTAssertEqual(MediaDateFormat.shortLabel(from: "2025-09-12"), "Sep 12, 2025")
     }
 
     func testProblemErrors401And403() async {

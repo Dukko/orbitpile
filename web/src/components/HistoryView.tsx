@@ -130,7 +130,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <div className="queue-row-sub">{item.subtitle}</div>
                     {finished && (
                       <div style={{ fontSize: '0.76rem', color: 'var(--secondary-ink)', marginTop: 2 }}>
-                        Finished {finished}
+                        {activeModule.id === 'games' ? 'Played' : activeModule.id === 'movies' ? 'Watched' : 'Finished'} {finished}
                       </div>
                     )}
                   </div>

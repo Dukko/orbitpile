@@ -376,8 +376,12 @@ final class RefractClient: Sendable {
                 break
             }
             for play in page.data {
-                if watchedDates[play.movie.ids.refract] == nil, let local = play.watchedAt?.local {
-                    watchedDates[play.movie.ids.refract] = String(local.prefix(10))
+                guard let local = play.watchedAt?.local, !local.isEmpty else { continue }
+                let id = play.movie.ids.refract
+                if let existing = watchedDates[id] {
+                    if local > existing { watchedDates[id] = local }
+                } else {
+                    watchedDates[id] = local
                 }
             }
             if page.hasMore, let next = page.nextCursor, !next.isEmpty {
@@ -412,7 +416,18 @@ final class RefractClient: Sendable {
             }
         }
 
-        return allMovies.map { entry in
+        let sortedMovies = allMovies.sorted { lhs, rhs in
+            let lhsKey = watchedDates[lhs.ids.refract] ?? lhs.updatedAt ?? ""
+            let rhsKey = watchedDates[rhs.ids.refract] ?? rhs.updatedAt ?? ""
+            if lhsKey != rhsKey {
+                return lhsKey > rhsKey
+            }
+            let lhsTitle = lhs.title ?? lhs.originalTitle ?? ""
+            let rhsTitle = rhs.title ?? rhs.originalTitle ?? ""
+            return lhsTitle.localizedCaseInsensitiveCompare(rhsTitle) == .orderedAscending
+        }
+
+        return sortedMovies.map { entry in
             let refractID = entry.ids.refract
             let remoteValue = remoteRatings[refractID]
             let remoteStars = remoteValue.map { RatingEngine.stars(fromRefractValue: $0) }
@@ -425,7 +440,8 @@ final class RefractClient: Sendable {
 
             let title = entry.title ?? entry.originalTitle ?? "Untitled Movie"
             let subtitle = entry.year.map { String($0) } ?? "Refract Movie"
-            let completedOn = watchedDates[refractID] ?? entry.updatedAt.map { String($0.prefix(10)) }
+            let rawDate = watchedDates[refractID] ?? entry.updatedAt
+            let completedOn = rawDate.map { String($0.prefix(10)) }
             let palette = Self.coverPalette(for: title)
             let coverURL: String? = {
                 guard let imdb = entry.ids.imdb, !imdb.isEmpty else { return nil }
