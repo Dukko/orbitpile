@@ -2,15 +2,19 @@ import SwiftUI
 
 struct BookRatingDetailSheet: View {
     @Bindable var appState: AppState
-    let item: ReadingHistoryItem
+    let item: MediaItem
     @Environment(\.dismiss) private var dismiss
 
     @State private var confirmDelete = false
     @State private var isDeleting = false
     @State private var errorText: String?
 
-    private var currentItem: ReadingHistoryItem {
-        appState.items.first(where: { $0.id == item.id }) ?? item
+    private var currentItem: MediaItem {
+        appState.items(for: item.moduleID).first(where: { $0.id == item.id }) ?? item
+    }
+
+    private var module: any RatingModulePlugin {
+        appState.module(for: currentItem.moduleID) ?? appState.activeModule
     }
 
     var body: some View {
@@ -18,22 +22,22 @@ struct BookRatingDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .top, spacing: 14) {
-                        BookCoverView(item: currentItem, client: appState.liveClient, width: 72, height: 106, cornerRadius: 9)
+                        MediaCoverView(item: currentItem, client: appState.liveClient, width: 72, height: 106, cornerRadius: 9)
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text(currentItem.displayTitle)
                                 .font(.title3.weight(.heavy))
                                 .foregroundStyle(ZineTheme.ink)
-                            Text(currentItem.displayAuthor)
+                            Text(currentItem.displaySubtitle)
                                 .font(.subheadline)
                                 .foregroundStyle(ZineTheme.secondaryInk)
-                            if let cawpile = currentItem.cawpile {
+                            if let rating = currentItem.rating {
                                 HStack(spacing: 8) {
-                                    Text("\(CawpileEngine.formattedScore(cawpile.score)) / 10")
+                                    Text("\(RatingEngine.formattedScore(rating.score)) / 10")
                                         .font(.headline.weight(.heavy))
                                         .monospacedDigit()
                                         .foregroundStyle(ZineTheme.cobalt)
-                                    Text(cawpile.variant.displayName)
+                                    Text(module.variant(for: rating.variantID).displayName)
                                         .font(.caption.weight(.bold))
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
@@ -58,20 +62,20 @@ struct BookRatingDetailSheet: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
-                    if let cawpile = currentItem.cawpile {
+                    if let rating = currentItem.rating {
+                        let criteria = module.criteria(for: rating.variantID)
                         VStack(spacing: 8) {
-                            ForEach(CawpileSlot.allCases) { slot in
-                                let score = cawpile.scores[slot]
-                                let name = CawpileGuide.slotName(for: slot, variant: cawpile.variant)
+                            ForEach(criteria) { criterion in
+                                let score = rating.scores[criterion.id] ?? 0
                                 HStack(spacing: 10) {
-                                    Text(slot.letter)
+                                    Text(criterion.code)
                                         .font(.caption.weight(.heavy))
                                         .frame(width: 28, height: 28)
                                         .foregroundStyle(.white)
                                         .background(ZineTheme.scoreColor(score))
                                         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                                    Text(name)
+                                    Text(criterion.name)
                                         .font(.body.weight(.semibold))
                                         .foregroundStyle(ZineTheme.ink)
 
@@ -92,7 +96,7 @@ struct BookRatingDetailSheet: View {
                             }
                         }
                     } else {
-                        Text("This book doesn't have a CAWPILE breakdown yet. Break it down step by step whenever you're ready.")
+                        Text("This \(module.itemNounSingular) doesn't have a \(module.systemName) breakdown yet. Rate it step by step whenever you're ready.")
                             .font(.subheadline)
                             .foregroundStyle(ZineTheme.secondaryInk)
                             .padding(14)
@@ -107,7 +111,7 @@ struct BookRatingDetailSheet: View {
                             appState.startRating(target)
                         }
                     } label: {
-                        Text(currentItem.hasCawpile ? "Re-rate with CAWPILE" : "Rate with CAWPILE")
+                        Text(currentItem.hasStructuredRating ? "Re-rate with \(module.systemName)" : "Rate with \(module.systemName)")
                             .font(.headline.weight(.bold))
                             .frame(maxWidth: .infinity, minHeight: 50)
                             .foregroundStyle(.white)
@@ -116,13 +120,13 @@ struct BookRatingDetailSheet: View {
                     }
                     .buttonStyle(.plain)
 
-                    if currentItem.hasCawpile {
+                    if currentItem.hasStructuredRating {
                         Button(role: .destructive) {
                             confirmDelete = true
                         } label: {
                             HStack {
                                 if isDeleting { ProgressView().tint(ZineTheme.coral) }
-                                Text("Remove CAWPILE Breakdown")
+                                Text("Remove \(module.systemName) Breakdown")
                                     .font(.subheadline.weight(.semibold))
                             }
                             .frame(maxWidth: .infinity, minHeight: 44)
@@ -133,7 +137,7 @@ struct BookRatingDetailSheet: View {
                 .padding(18)
             }
             .background(ZineTheme.paper.ignoresSafeArea())
-            .navigationTitle("Book Rating")
+            .navigationTitle("\(module.itemNounSingular.capitalized) Rating")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -142,16 +146,16 @@ struct BookRatingDetailSheet: View {
                 }
             }
             .confirmationDialog(
-                "Remove CAWPILE breakdown?",
+                "Remove \(module.systemName) breakdown?",
                 isPresented: $confirmDelete,
                 titleVisibility: .visible
             ) {
-                Button("Remove CAWPILE", role: .destructive) {
+                Button("Remove \(module.systemName)", role: .destructive) {
                     Task {
                         isDeleting = true
                         defer { isDeleting = false }
                         do {
-                            try await appState.removeCawpile(for: currentItem)
+                            try await appState.removeRating(for: currentItem)
                             dismiss()
                         } catch {
                             errorText = error.localizedDescription
@@ -160,7 +164,11 @@ struct BookRatingDetailSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("BookOrbit keeps the existing star rating when you remove the 7-letter breakdown.")
+                if module.id == BooksModulePlugin.moduleID {
+                    Text("BookOrbit keeps the existing star rating when you remove the 7-letter breakdown.")
+                } else {
+                    Text("This clears the saved breakdown and moves the \(module.itemNounSingular) back to Unrated.")
+                }
             }
         }
     }

@@ -11,7 +11,7 @@ struct CawpileSlotGuide: Sendable {
     let vibeLabels: [VibeBand: VibeCopy]
     let scoreAnchors: [Int: String]
 
-    struct VibeCopy: Sendable {
+    struct VibeCopy: Codable, Hashable, Sendable {
         let title: String
         let subtitle: String
     }

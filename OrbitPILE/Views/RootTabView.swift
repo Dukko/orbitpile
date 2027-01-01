@@ -7,7 +7,7 @@ struct RootTabView: View {
         TabView(selection: $appState.selectedTab) {
             ToRateQueueView(appState: appState)
                 .tabItem {
-                    Label("To Rate", systemImage: "books.vertical")
+                    Label("To Rate", systemImage: appState.activeModule.sfSymbol)
                 }
                 .tag(AppTab.toRate)
 
@@ -19,11 +19,11 @@ struct RootTabView: View {
 
             ServerSettingsView(appState: appState)
                 .tabItem {
-                    Label("Server", systemImage: "slider.horizontal.3")
+                    Label("Settings", systemImage: "slider.horizontal.3")
                 }
                 .tag(AppTab.server)
         }
-        .fullScreenCover(item: $appState.activeRatingItem) { item in
+        .fullScreenCover(item: $appState.activeRatingMediaItem) { item in
             RatingStudioView(appState: appState, item: item)
         }
     }

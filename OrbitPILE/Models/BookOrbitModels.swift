@@ -16,7 +16,7 @@ struct ReadingHistoryPage: Codable, Sendable {
     let total: Int
 }
 
-struct DemoCoverStyle: Equatable, Sendable {
+struct DemoCoverStyle: Codable, Equatable, Sendable {
     let spineHex: String
     let baseHex: String
     let accentHex: String

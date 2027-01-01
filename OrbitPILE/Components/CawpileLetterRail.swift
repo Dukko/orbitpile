@@ -1,21 +1,22 @@
 import SwiftUI
 
-struct CawpileLetterRail: View {
-    let scores: [CawpileSlot: Int]
-    let variant: CawpileVariant
-    var activeSlot: CawpileSlot? = nil
+struct RatingLetterRail: View {
+    let criteria: [RatingCriterion]
+    let scores: [String: Int]
+    var systemName: String = "Score"
+    var activeCriterionID: String? = nil
     var showRevealChip: Bool = false
     var isRevealActive: Bool = false
     var interactive: Bool = true
-    var onSelectSlot: ((CawpileSlot) -> Void)? = nil
+    var onSelectCriterion: ((RatingCriterion) -> Void)? = nil
     var onSelectReveal: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(CawpileSlot.allCases) { slot in
-                let score = scores[slot]
-                let isActive = activeSlot == slot && !isRevealActive
-                tileButton(slot: slot, score: score, isActive: isActive)
+            ForEach(criteria) { criterion in
+                let score = scores[criterion.id]
+                let isActive = activeCriterionID == criterion.id && !isRevealActive
+                tileButton(criterion: criterion, score: score, isActive: isActive)
             }
 
             if showRevealChip {
@@ -25,9 +26,9 @@ struct CawpileLetterRail: View {
     }
 
     @ViewBuilder
-    private func tileButton(slot: CawpileSlot, score: Int?, isActive: Bool) -> some View {
+    private func tileButton(criterion: RatingCriterion, score: Int?, isActive: Bool) -> some View {
         let content = VStack(spacing: 2) {
-            Text(slot.letter)
+            Text(criterion.code)
                 .font(.caption.weight(.heavy))
                 .monospacedDigit()
             if let score {
@@ -49,11 +50,11 @@ struct CawpileLetterRail: View {
                 .strokeBorder(borderColor(isActive: isActive, hasScore: score != nil), lineWidth: isActive ? 2 : 1.5)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText(slot: slot, score: score, isActive: isActive))
+        .accessibilityLabel(accessibilityText(criterion: criterion, score: score, isActive: isActive))
 
-        if interactive, let onSelectSlot {
+        if interactive, let onSelectCriterion {
             Button {
-                onSelectSlot(slot)
+                onSelectCriterion(criterion)
             } label: {
                 content
             }
@@ -65,7 +66,7 @@ struct CawpileLetterRail: View {
     }
 
     private var revealButton: some View {
-        let ready = CawpileSlot.allCases.allSatisfy { scores[$0] != nil }
+        let ready = !criteria.isEmpty && criteria.allSatisfy { scores[$0.id] != nil }
         return Button {
             onSelectReveal?()
         } label: {
@@ -86,12 +87,11 @@ struct CawpileLetterRail: View {
         }
         .buttonStyle(.plain)
         .disabled(!ready)
-        .accessibilityLabel(ready ? "Review final CAWPILE score" : "Score all seven letters to reveal final rating")
+        .accessibilityLabel(ready ? "Review final \(systemName) score" : "Score all \(criteria.count) categories to reveal final rating")
     }
 
     private func foreground(isActive: Bool, hasScore: Bool) -> Color {
-        if isActive { return .white }
-        if hasScore { return .white }
+        if isActive || hasScore { return .white }
         return ZineTheme.secondaryInk
     }
 
@@ -107,27 +107,26 @@ struct CawpileLetterRail: View {
         return ZineTheme.stampOutline
     }
 
-    private func accessibilityText(slot: CawpileSlot, score: Int?, isActive: Bool) -> String {
-        let name = CawpileGuide.slotName(for: slot, variant: variant)
+    private func accessibilityText(criterion: RatingCriterion, score: Int?, isActive: Bool) -> String {
         let state = isActive ? ", current step" : ""
         if let score {
-            return "\(name), scored \(score) out of 10\(state)"
+            return "\(criterion.name), scored \(score) out of 10\(state)"
         }
-        return "\(name), not scored yet\(state)"
+        return "\(criterion.name), not scored yet\(state)"
     }
 }
 
-/// Compact read-only 7-letter stamp bar used on To Rate hero cards and History rows.
-struct MiniCawpileStrip: View {
-    let scores: [CawpileSlot: Int]
-    var activeSlot: CawpileSlot? = nil
+struct MiniRatingStrip: View {
+    let criteria: [RatingCriterion]
+    let scores: [String: Int]
+    var activeCriterionID: String? = nil
 
     var body: some View {
         HStack(spacing: 5) {
-            ForEach(CawpileSlot.allCases) { slot in
-                let value = scores[slot]
-                let isActive = activeSlot == slot
-                Text(value.map { "\(slot.letter)\($0)" } ?? slot.letter)
+            ForEach(criteria) { criterion in
+                let value = scores[criterion.id]
+                let isActive = activeCriterionID == criterion.id
+                Text(value.map { "\(criterion.code)\($0)" } ?? criterion.code)
                     .font(.caption2.weight(.heavy))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -148,5 +147,52 @@ struct MiniCawpileStrip: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+struct CawpileLetterRail: View {
+    let scores: [CawpileSlot: Int]
+    let variant: CawpileVariant
+    var activeSlot: CawpileSlot? = nil
+    var showRevealChip: Bool = false
+    var isRevealActive: Bool = false
+    var interactive: Bool = true
+    var onSelectSlot: ((CawpileSlot) -> Void)? = nil
+    var onSelectReveal: (() -> Void)? = nil
+
+    var body: some View {
+        let plugin = BooksModulePlugin()
+        RatingLetterRail(
+            criteria: plugin.criteria(for: variant.rawValue),
+            scores: Dictionary(uniqueKeysWithValues: scores.map { ($0.key.rawValue, $0.value) }),
+            systemName: plugin.systemName,
+            activeCriterionID: activeSlot?.rawValue,
+            showRevealChip: showRevealChip,
+            isRevealActive: isRevealActive,
+            interactive: interactive,
+            onSelectCriterion: onSelectSlot.map { callback in
+                { criterion in
+                    if let slot = CawpileSlot(rawValue: criterion.id) {
+                        callback(slot)
+                    }
+                }
+            },
+            onSelectReveal: onSelectReveal
+        )
+    }
+}
+
+/// Compact read-only 7-letter stamp bar used on To Rate hero cards and History rows.
+struct MiniCawpileStrip: View {
+    let scores: [CawpileSlot: Int]
+    var activeSlot: CawpileSlot? = nil
+
+    var body: some View {
+        let plugin = BooksModulePlugin()
+        MiniRatingStrip(
+            criteria: plugin.criteria(for: CawpileVariant.fiction.rawValue),
+            scores: Dictionary(uniqueKeysWithValues: scores.map { ($0.key.rawValue, $0.value) }),
+            activeCriterionID: activeSlot?.rawValue
+        )
     }
 }

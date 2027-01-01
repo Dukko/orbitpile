@@ -1,61 +1,84 @@
 import SwiftUI
 
 enum StudioStep: Equatable {
-    case slot(CawpileSlot)
+    case criterion(String)
     case reveal
 }
 
 struct RatingStudioView: View {
     @Bindable var appState: AppState
-    let item: ReadingHistoryItem
+    let item: MediaItem
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var variant: CawpileVariant
-    @State private var scores: [CawpileSlot: Int]
+    @State private var variantID: String
+    @State private var scores: [String: Int]
     @State private var step: StudioStep
     @State private var showGuide: Bool = false
     @State private var showVibeHelper: Bool
     @State private var selectedBand: VibeBand? = nil
     @State private var didSave = false
 
-    init(appState: AppState, item: ReadingHistoryItem) {
+    private var module: any RatingModulePlugin {
+        appState.module(for: item.moduleID) ?? appState.activeModule
+    }
+
+    private var criteria: [RatingCriterion] {
+        module.criteria(for: variantID)
+    }
+
+    init(appState: AppState, item: MediaItem) {
         self.appState = appState
         self.item = item
 
+        let plugin = appState.module(for: item.moduleID) ?? appState.activeModule
         let args = ProcessInfo.processInfo.arguments
+
         if args.contains("-uitest-open-reveal") {
-            _variant = State(initialValue: .fiction)
-            _scores = State(initialValue: [.c: 9, .a: 8, .w: 9, .p: 8, .i: 9, .l: 8, .e: 10])
+            let defVariant = plugin.defaultVariant
+            var sampleScores: [String: Int] = [:]
+            let preset = [9, 8, 9, 8, 9, 8, 10]
+            for (idx, criterion) in defVariant.criteria.enumerated() {
+                sampleScores[criterion.id] = preset[idx % preset.count]
+            }
+            _variantID = State(initialValue: defVariant.id)
+            _scores = State(initialValue: sampleScores)
             _step = State(initialValue: .reveal)
             _showVibeHelper = State(initialValue: true)
             return
         }
 
-        if let draft = appState.drafts[item.id] {
-            _variant = State(initialValue: draft.variant)
+        if let draft = appState.draft(for: item) {
+            let validCriteria = plugin.criteria(for: draft.variantID)
+            let fallbackID = validCriteria.first?.id ?? plugin.defaultVariant.criteria[0].id
+            let startID = validCriteria.contains(where: { $0.id == draft.currentCriterionID })
+                ? draft.currentCriterionID
+                : fallbackID
+            _variantID = State(initialValue: draft.variantID)
             _scores = State(initialValue: draft.scores)
-            _step = State(initialValue: .slot(draft.currentSlot))
-        } else if let existing = item.cawpile {
-            _variant = State(initialValue: existing.variant)
-            _scores = State(initialValue: existing.scores.dictionary)
-            _step = State(initialValue: .slot(.c))
+            _step = State(initialValue: .criterion(startID))
+        } else if let existing = item.rating {
+            let validCriteria = plugin.criteria(for: existing.variantID)
+            _variantID = State(initialValue: existing.variantID)
+            _scores = State(initialValue: existing.scores)
+            _step = State(initialValue: .criterion(validCriteria.first?.id ?? plugin.defaultVariant.criteria[0].id))
         } else {
-            _variant = State(initialValue: .fiction)
+            let defVariant = plugin.defaultVariant
+            _variantID = State(initialValue: defVariant.id)
             _scores = State(initialValue: [:])
-            _step = State(initialValue: .slot(.c))
+            _step = State(initialValue: .criterion(defVariant.criteria[0].id))
         }
         _showVibeHelper = State(initialValue: appState.showVibeHelperByDefault)
     }
 
-    private var activeSlot: CawpileSlot? {
-        if case .slot(let slot) = step { return slot }
+    private var activeCriterionID: String? {
+        if case .criterion(let id) = step { return id }
         return nil
     }
 
     private var scoredCount: Int {
-        CawpileSlot.allCases.filter { scores[$0] != nil }.count
+        criteria.filter { scores[$0.id] != nil }.count
     }
 
     var body: some View {
@@ -64,36 +87,39 @@ struct RatingStudioView: View {
                 if !didSave {
                     VStack(spacing: 12) {
                         HStack(spacing: 10) {
-                            BookCoverView(item: item, client: appState.liveClient, width: 32, height: 46, cornerRadius: 5)
+                            MediaCoverView(item: item, client: appState.liveClient, width: 32, height: 46, cornerRadius: 5)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.displayTitle)
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(ZineTheme.ink)
                                     .lineLimit(1)
-                                Text("\(scoredCount) of 7 stamped")
+                                Text("\(scoredCount) of \(criteria.count) stamped")
                                     .font(.caption)
                                     .monospacedDigit()
                                     .foregroundStyle(ZineTheme.secondaryInk)
                             }
                             Spacer()
-                            Picker("Book kind", selection: $variant) {
-                                ForEach(CawpileVariant.allCases) { option in
-                                    Text(option.shortName).tag(option)
+                            if module.variants.count > 1 {
+                                Picker("Kind", selection: $variantID) {
+                                    ForEach(module.variants) { option in
+                                        Text(option.shortName).tag(option.id)
+                                    }
                                 }
+                                .pickerStyle(.segmented)
+                                .frame(maxWidth: 185)
                             }
-                            .pickerStyle(.segmented)
-                            .frame(maxWidth: 185)
                         }
 
-                        CawpileLetterRail(
+                        RatingLetterRail(
+                            criteria: criteria,
                             scores: scores,
-                            variant: variant,
-                            activeSlot: activeSlot,
+                            systemName: module.systemName,
+                            activeCriterionID: activeCriterionID,
                             showRevealChip: true,
                             isRevealActive: step == .reveal,
-                            onSelectSlot: { jumpTo(slot: $0) },
+                            onSelectCriterion: { jumpTo(criterionID: $0.id) },
                             onSelectReveal: {
-                                if CawpileSlot.allCases.allSatisfy({ scores[$0] != nil }) {
+                                if criteria.allSatisfy({ scores[$0.id] != nil }) {
                                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                                         step = .reveal
                                     }
@@ -112,16 +138,19 @@ struct RatingStudioView: View {
 
                 Group {
                     switch step {
-                    case .slot(let slot):
-                        slotStage(for: slot)
+                    case .criterion(let id):
+                        if let criterion = module.criterion(id: id, variantID: variantID) ?? criteria.first {
+                            criterionStage(for: criterion)
+                        }
                     case .reveal:
                         RatingRevealView(
                             appState: appState,
                             item: item,
-                            variant: variant,
+                            module: module,
+                            variantID: variantID,
                             scores: scores,
                             didSave: $didSave,
-                            onEditSlot: { jumpTo(slot: $0) },
+                            onEditCriterion: { jumpTo(criterionID: $0) },
                             onDone: { dismiss() },
                             onRateNext: { nextItem in
                                 dismiss()
@@ -134,7 +163,7 @@ struct RatingStudioView: View {
                 }
             }
             .background(ZineTheme.paper.ignoresSafeArea())
-            .navigationTitle("CAWPILE")
+            .navigationTitle(module.systemName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -160,40 +189,44 @@ struct RatingStudioView: View {
                 }
             }
         }
-        .onChange(of: variant) { _, _ in
+        .onChange(of: variantID) { _, newValue in
+            let validCriteria = module.criteria(for: newValue)
+            if case .criterion(let currentID) = step,
+               !validCriteria.contains(where: { $0.id == currentID }),
+               let first = validCriteria.first {
+                step = .criterion(first.id)
+            }
             persistDraftNow()
         }
     }
 
-    private func slotStage(for slot: CawpileSlot) -> some View {
-        let guide = CawpileGuide.guide(for: slot, variant: variant)
-        let currentValue = scores[slot]
+    private func criterionStage(for criterion: RatingCriterion) -> some View {
+        let currentValue = scores[criterion.id]
         let activeBand = currentValue.map { VibeBand.band(for: $0) } ?? selectedBand
+        let prevCriterion = module.previousCriterion(before: criterion.id, variantID: variantID)
 
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    // Category header with letter stamp inline beside the title
                     HStack(alignment: .center, spacing: 14) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(ZineTheme.cobaltSolid)
                                 .frame(width: 52, height: 52)
-                            Text(slot.letter)
+                            Text(criterion.code)
                                 .font(.title2.weight(.black))
                                 .foregroundStyle(.white)
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(guide.name)
+                            Text(criterion.name)
                                 .font(.title2.weight(.heavy))
                                 .foregroundStyle(ZineTheme.ink)
-                            Text(guide.shortPrompt)
+                            Text(criterion.shortPrompt)
                                 .font(.subheadline)
                                 .foregroundStyle(ZineTheme.secondaryInk)
                         }
                     }
 
-                    // Expandable plain-language guide & reflection questions
                     VStack(alignment: .leading, spacing: 10) {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
@@ -218,7 +251,7 @@ struct RatingStudioView: View {
 
                         if showGuide {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(guide.plainExplanation)
+                                Text(criterion.plainExplanation)
                                     .font(.subheadline)
                                     .foregroundStyle(ZineTheme.ink)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -228,7 +261,7 @@ struct RatingStudioView: View {
                                         .font(.caption)
                                         .foregroundStyle(ZineTheme.teal)
                                         .padding(.top, 2)
-                                    Text(guide.notToOverthink)
+                                    Text(criterion.notToOverthink)
                                         .font(.footnote.weight(.medium))
                                         .foregroundStyle(ZineTheme.secondaryInk)
                                 }
@@ -236,7 +269,7 @@ struct RatingStudioView: View {
                                 Divider().overlay(ZineTheme.border)
 
                                 VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(guide.reflectionQuestions, id: \.self) { question in
+                                    ForEach(criterion.reflectionQuestions, id: \.self) { question in
                                         HStack(alignment: .top, spacing: 8) {
                                             Image(systemName: "circle.fill")
                                                 .font(.system(size: 5))
@@ -256,7 +289,6 @@ struct RatingStudioView: View {
                     .padding(.vertical, 6)
                     .zineCard()
 
-                    // Optional "Narrow it down" 3-band vibe funnel for decision paralysis
                     if showVibeHelper {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -271,7 +303,7 @@ struct RatingStudioView: View {
 
                             HStack(spacing: 8) {
                                 ForEach(VibeBand.allCases) { band in
-                                    let copy = guide.vibeCopy(for: band)
+                                    let copy = criterion.vibeCopy(for: band)
                                     let isSelected = activeBand == band
                                     let bandTint = ZineTheme.bandColor(band)
 
@@ -281,7 +313,7 @@ struct RatingStudioView: View {
                                         if let existing = currentValue, band.contains(existing) {
                                             // Keep fine-tuned value inside this band
                                         } else {
-                                            scores[slot] = band.defaultScore
+                                            scores[criterion.id] = band.defaultScore
                                             persistDraftNow()
                                         }
                                     } label: {
@@ -312,7 +344,6 @@ struct RatingStudioView: View {
                         }
                     }
 
-                    // Live readout + concrete per-number example anchor
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .firstTextBaseline) {
                             if let value = currentValue {
@@ -343,7 +374,7 @@ struct RatingStudioView: View {
                         }
 
                         Text(
-                            currentValue.map { guide.anchor(for: $0) }
+                            currentValue.map { criterion.anchor(for: $0) }
                                 ?? "Slide or tap a number from 1 to 10 below to see what each score feels like."
                         )
                         .font(.body.weight(currentValue != nil ? .medium : .regular))
@@ -355,9 +386,9 @@ struct RatingStudioView: View {
                             value: currentValue,
                             highlightedBand: activeBand,
                             hapticsEnabled: appState.hapticsEnabled,
-                            slotName: guide.name
+                            slotName: criterion.name
                         ) { newValue in
-                            scores[slot] = newValue
+                            scores[criterion.id] = newValue
                             selectedBand = VibeBand.band(for: newValue)
                             persistDraftNow()
                         }
@@ -372,22 +403,20 @@ struct RatingStudioView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 60)
                     .onEnded { value in
-                        // Swipe left/right only when clearly horizontal (won't interfere with score scrubber)
                         guard abs(value.translation.width) > 90,
                               abs(value.translation.height) < 55 else { return }
-                        if value.translation.width < 0, scores[slot] != nil {
-                            goNext(from: slot)
-                        } else if value.translation.width > 0, let prev = slot.previous {
-                            jumpTo(slot: prev)
+                        if value.translation.width < 0, scores[criterion.id] != nil {
+                            goNext(from: criterion)
+                        } else if value.translation.width > 0, let prev = prevCriterion {
+                            jumpTo(criterionID: prev.id)
                         }
                     }
             )
 
-            // Bottom step navigation bar
             HStack(spacing: 12) {
                 Button {
-                    if let prev = slot.previous {
-                        jumpTo(slot: prev)
+                    if let prev = prevCriterion {
+                        jumpTo(criterionID: prev.id)
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -396,36 +425,36 @@ struct RatingStudioView: View {
                     }
                     .font(.headline.weight(.semibold))
                     .frame(minWidth: 92, minHeight: 50)
-                    .foregroundStyle(slot.previous == nil ? ZineTheme.secondaryInk.opacity(0.4) : ZineTheme.cobalt)
+                    .foregroundStyle(prevCriterion == nil ? ZineTheme.secondaryInk.opacity(0.4) : ZineTheme.cobalt)
                     .background(ZineTheme.card)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(slot.previous == nil ? ZineTheme.border : ZineTheme.cobalt, lineWidth: 1.5)
+                            .strokeBorder(prevCriterion == nil ? ZineTheme.border : ZineTheme.cobalt, lineWidth: 1.5)
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(slot.previous == nil)
+                .disabled(prevCriterion == nil)
 
                 Button {
-                    goNext(from: slot)
+                    goNext(from: criterion)
                 } label: {
                     HStack(spacing: 8) {
-                        Text(nextButtonTitle(for: slot))
+                        Text(nextButtonTitle(for: criterion))
                             .font(.headline.weight(.bold))
-                        Image(systemName: slot == .e ? "checkmark.seal.fill" : "arrow.right")
+                        Image(systemName: isLastCriterion(criterion) ? "checkmark.seal.fill" : "arrow.right")
                     }
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(scores[slot] == nil ? ZineTheme.secondaryInk : .white)
-                    .background(scores[slot] == nil ? ZineTheme.cardMuted : ZineTheme.coralSolid)
+                    .foregroundStyle(scores[criterion.id] == nil ? ZineTheme.secondaryInk : .white)
+                    .background(scores[criterion.id] == nil ? ZineTheme.cardMuted : ZineTheme.coralSolid)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(scores[slot] == nil ? ZineTheme.border : Color.clear, lineWidth: 1.25)
+                            .strokeBorder(scores[criterion.id] == nil ? ZineTheme.border : Color.clear, lineWidth: 1.25)
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(scores[slot] == nil)
+                .disabled(scores[criterion.id] == nil)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -437,41 +466,45 @@ struct RatingStudioView: View {
         }
     }
 
-    private func nextButtonTitle(for slot: CawpileSlot) -> String {
-        if scores[slot] == nil {
-            return "Pick a score to continue"
-        }
-        if let next = slot.next {
-            return "Next: \(CawpileGuide.slotName(for: next, variant: variant))"
-        }
-        let allComplete = CawpileSlot.allCases.allSatisfy { scores[$0] != nil }
-        return allComplete ? "See Final Rating" : "Finish remaining letters"
+    private func isLastCriterion(_ criterion: RatingCriterion) -> Bool {
+        criteria.last?.id == criterion.id
     }
 
-    private func jumpTo(slot: CawpileSlot) {
+    private func nextButtonTitle(for criterion: RatingCriterion) -> String {
+        if scores[criterion.id] == nil {
+            return "Pick a score to continue"
+        }
+        if let next = module.nextCriterion(after: criterion.id, variantID: variantID) {
+            return "Next: \(next.name)"
+        }
+        let allComplete = criteria.allSatisfy { scores[$0.id] != nil }
+        return allComplete ? "See Final Rating" : "Finish remaining steps"
+    }
+
+    private func jumpTo(criterionID: String) {
         HapticEngine.stepTick(enabled: appState.hapticsEnabled)
-        selectedBand = scores[slot].map { VibeBand.band(for: $0) }
+        selectedBand = scores[criterionID].map { VibeBand.band(for: $0) }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            step = .slot(slot)
+            step = .criterion(criterionID)
         }
         persistDraftNow()
     }
 
-    private func goNext(from slot: CawpileSlot) {
-        if let next = slot.next {
-            jumpTo(slot: next)
-        } else if CawpileSlot.allCases.allSatisfy({ scores[$0] != nil }) {
+    private func goNext(from criterion: RatingCriterion) {
+        if let next = module.nextCriterion(after: criterion.id, variantID: variantID) {
+            jumpTo(criterionID: next.id)
+        } else if criteria.allSatisfy({ scores[$0.id] != nil }) {
             HapticEngine.stampPress(enabled: appState.hapticsEnabled)
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                 step = .reveal
             }
-        } else if let missing = CawpileSlot.allCases.first(where: { scores[$0] == nil }) {
-            jumpTo(slot: missing)
+        } else if let missing = criteria.first(where: { scores[$0.id] == nil }) {
+            jumpTo(criterionID: missing.id)
         }
     }
 
     private func persistDraftNow() {
-        let slotToSave = activeSlot ?? .e
-        appState.saveDraft(for: item, variant: variant, scores: scores, currentSlot: slotToSave)
+        let saveID = activeCriterionID ?? criteria.last?.id ?? ""
+        appState.saveDraft(for: item, variantID: variantID, scores: scores, currentCriterionID: saveID)
     }
 }

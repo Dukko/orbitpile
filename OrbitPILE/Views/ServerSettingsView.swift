@@ -33,86 +33,115 @@ struct ServerSettingsView: View {
                     }
                 }
 
-                Section("Current Library") {
-                    switch appState.connectionMode {
-                    case .demo:
-                        LabeledContent("Mode", value: "Demo Library")
-                        LabeledContent("Books loaded", value: "\(appState.items.count)")
-                        Button("Reset Demo Books & Draft") {
-                            appState.resetDemoLibrary()
+                Section {
+                    ForEach(appState.modules, id: \.id) { plugin in
+                        moduleToggleRow(for: plugin)
+                    }
+                } header: {
+                    Text("Modules")
+                } footer: {
+                    Text("Turn off any module you don't use to keep the app focused. Keep at least one module active.")
+                }
+
+                if appState.isModuleEnabled(BooksModulePlugin.moduleID) {
+                    Section("Books Library") {
+                        switch appState.connectionMode {
+                        case .demo:
+                            LabeledContent("Mode", value: "Demo Library")
+                            LabeledContent("Books loaded", value: "\(appState.items.count)")
+                            Button("Reset Demo Books & Draft") {
+                                appState.resetDemoLibrary()
+                            }
+                            .foregroundStyle(ZineTheme.cobalt)
+                        case .live(let info):
+                            LabeledContent("Mode", value: "Live BookOrbit")
+                            LabeledContent("Server", value: info.baseURLString)
+                            LabeledContent("Auth", value: info.authKind == .apiKey ? "API Key" : (info.username ?? "Account"))
+                            if let version = info.serverVersion {
+                                LabeledContent("Version", value: version)
+                            }
+                            HStack {
+                                Text("CAWPILE API")
+                                Spacer()
+                                Label(
+                                    info.supportsCawpile ? "Supported" : "Missing",
+                                    systemImage: info.supportsCawpile ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
+                                )
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(info.supportsCawpile ? ZineTheme.teal : ZineTheme.coral)
+                            }
+                            Button("Disconnect & Use Demo Library", role: .destructive) {
+                                appState.disconnectToDemo()
+                            }
                         }
-                        .foregroundStyle(ZineTheme.cobalt)
-                    case .live(let info):
-                        LabeledContent("Mode", value: "Live BookOrbit")
-                        LabeledContent("Server", value: info.baseURLString)
-                        LabeledContent("Auth", value: info.authKind == .apiKey ? "API Key" : (info.username ?? "Account"))
-                        if let version = info.serverVersion {
-                            LabeledContent("Version", value: version)
+                    }
+
+                    Section {
+                        TextField("https://books.example.com", text: $serverURLText)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        Picker("Sign-in method", selection: $authInputMode) {
+                            ForEach(ServerAuthInputMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
                         }
-                        HStack {
-                            Text("CAWPILE API")
-                            Spacer()
-                            Label(
-                                info.supportsCawpile ? "Supported" : "Missing",
-                                systemImage: info.supportsCawpile ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(info.supportsCawpile ? ZineTheme.teal : ZineTheme.coral)
+
+                        if authInputMode == .apiKey {
+                            SecureField("BookOrbit API Key", text: $apiKeyText)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        } else {
+                            TextField("Username", text: $usernameText)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            SecureField("Password", text: $passwordText)
                         }
-                        Button("Disconnect & Use Demo Library", role: .destructive) {
-                            appState.disconnectToDemo()
+
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(ZineTheme.coral)
                         }
+
+                        Button {
+                            Task { await connect() }
+                        } label: {
+                            HStack {
+                                if isConnecting {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "link")
+                                }
+                                Text("Test & Connect")
+                                    .fontWeight(.bold)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .disabled(isConnecting || !canSubmit)
+                    } header: {
+                        Text("Connect to BookOrbit")
+                    } footer: {
+                        Text("When using an API key, create one with Read & Write access in BookOrbit so OrbitPILE can save your CAWPILE scores. Credentials stay in your iOS Keychain.")
                     }
                 }
 
-                Section {
-                    TextField("https://books.example.com", text: $serverURLText)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Picker("Sign-in method", selection: $authInputMode) {
-                        ForEach(ServerAuthInputMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                ForEach(appState.enabledModules.filter { $0.id != BooksModulePlugin.moduleID }, id: \.id) { plugin in
+                    Section {
+                        LabeledContent("Mode", value: "Local Library")
+                        LabeledContent("\(plugin.itemNounPlural.capitalized) saved", value: "\(appState.items(for: plugin.id).count)")
+                        Button("Reset Sample \(plugin.displayName)") {
+                            appState.resetLocalModule(plugin.id)
+                        }
+                        .foregroundStyle(ZineTheme.cobalt)
+                    } header: {
+                        Text("\(plugin.displayName) Library")
+                    } footer: {
+                        if !plugin.plannedServiceNames.isEmpty {
+                            Text("Stored locally for now. Planned connectors: \(plugin.plannedServiceNames.joined(separator: ", ")).")
                         }
                     }
-
-                    if authInputMode == .apiKey {
-                        SecureField("BookOrbit API Key", text: $apiKeyText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } else {
-                        TextField("Username", text: $usernameText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Password", text: $passwordText)
-                    }
-
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(ZineTheme.coral)
-                    }
-
-                    Button {
-                        Task { await connect() }
-                    } label: {
-                        HStack {
-                            if isConnecting {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "link")
-                            }
-                            Text("Test & Connect")
-                                .fontWeight(.bold)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .disabled(isConnecting || !canSubmit)
-                } header: {
-                    Text("Connect to BookOrbit")
-                } footer: {
-                    Text("When using an API key, create one with Read & Write access in BookOrbit so OrbitPILE can save your CAWPILE scores. Credentials stay in your iOS Keychain.")
                 }
 
                 Section {
@@ -124,12 +153,15 @@ struct ServerSettingsView: View {
                     Text("OrbitPILE follows iOS Dynamic Type and Reduce Motion settings automatically.")
                 }
 
-                Section("About CAWPILE") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Each book is scored from 1 to 10 across seven categories. Fiction uses Characters, Atmosphere, Writing, Plot, Intrigue, Logic, and Enjoyment. Non-fiction uses Credibility, Authenticity, Writing, Personal impact, Intrigue, Logic, and Enjoyment.")
-                            .font(.footnote)
-                            .foregroundStyle(ZineTheme.secondaryInk)
-                        Text("Matches BookOrbit's exact native formula: score = mean rounded to 1 decimal; stars = rounded score halved (0.5–5.0).")
+                Section("About Active Rubrics") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(appState.enabledModules, id: \.id) { plugin in
+                            let steps = plugin.defaultVariant.criteria.count
+                            Text("\(plugin.displayName) (\(plugin.systemName), \(steps) steps): \(plugin.tagline)")
+                                .font(.footnote)
+                                .foregroundStyle(ZineTheme.secondaryInk)
+                        }
+                        Text("Every module uses the same rounding formula: mean rounded to 1 decimal; stars rounded to the nearest half star (0.5 to 5.0).")
                             .font(.footnote)
                             .foregroundStyle(ZineTheme.secondaryInk)
                     }
@@ -138,13 +170,50 @@ struct ServerSettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(ZineTheme.paper.ignoresSafeArea())
-            .navigationTitle("Server")
+            .navigationTitle("Settings")
             .onAppear {
                 if serverURLText.isEmpty, case .live(let info) = appState.connectionMode {
                     serverURLText = info.baseURLString
                 }
             }
         }
+    }
+
+    private func moduleToggleRow(for plugin: any RatingModulePlugin) -> some View {
+        let isEnabled = appState.isModuleEnabled(plugin.id)
+        let lockedOn = isEnabled && !appState.canDisableModule(plugin.id)
+        let steps = plugin.defaultVariant.criteria.count
+
+        return Toggle(
+            isOn: Binding(
+                get: { appState.isModuleEnabled(plugin.id) },
+                set: { newValue in
+                    _ = appState.setModuleEnabled(plugin.id, enabled: newValue)
+                }
+            )
+        ) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(isEnabled ? ZineTheme.cobaltSolid : ZineTheme.cardMuted)
+                        .frame(width: 34, height: 34)
+                    Image(systemName: plugin.sfSymbol)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(isEnabled ? .white : ZineTheme.secondaryInk)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plugin.displayName)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(ZineTheme.ink)
+                    Text("\(plugin.systemName) · \(steps) steps")
+                        .font(.caption)
+                        .foregroundStyle(ZineTheme.secondaryInk)
+                }
+            }
+        }
+        .disabled(lockedOn)
+        .tint(ZineTheme.cobalt)
     }
 
     private var canSubmit: Bool {
@@ -168,14 +237,9 @@ struct ServerSettingsView: View {
                 try await appState.connectWithAPIKey(rawURL: serverURLText, apiKey: apiKeyText)
                 apiKeyText = ""
             case .login:
-                try await appState.connectWithLogin(
-                    rawURL: serverURLText,
-                    username: usernameText,
-                    password: passwordText
-                )
+                try await appState.connectWithLogin(rawURL: serverURLText, username: usernameText, password: passwordText)
                 passwordText = ""
             }
-            HapticEngine.savedSuccess(enabled: appState.hapticsEnabled)
         } catch {
             errorMessage = error.localizedDescription
         }

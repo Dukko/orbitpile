@@ -1,26 +1,46 @@
 import SwiftUI
 
 enum HistoryFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case cawpile = "CAWPILE"
-    case unrated = "Unrated"
-    case starsOnly = "Stars"
+    case all
+    case structured
+    case unrated
+    case starsOnly
 
     var id: String { rawValue }
+
+    func label(systemName: String) -> String {
+        switch self {
+        case .all: return "All"
+        case .structured: return systemName
+        case .unrated: return "Unrated"
+        case .starsOnly: return "Stars"
+        }
+    }
 }
 
 struct HistoryLibraryView: View {
     @Bindable var appState: AppState
     @State private var searchText = ""
     @State private var filter: HistoryFilter = .all
-    @State private var selectedItem: ReadingHistoryItem?
+    @State private var selectedItem: MediaItem?
 
-    private var filteredItems: [ReadingHistoryItem] {
-        appState.items.filter { item in
+    private var activeModule: any RatingModulePlugin {
+        appState.activeModule
+    }
+
+    private var availableFilters: [HistoryFilter] {
+        if appState.activeStarsOnlyItems.isEmpty && !appState.activeItems.contains(where: \.isStarsOnly) {
+            return [.all, .structured, .unrated]
+        }
+        return HistoryFilter.allCases
+    }
+
+    private var filteredItems: [MediaItem] {
+        appState.activeItems.filter { item in
             let matchesFilter: Bool
             switch filter {
             case .all: matchesFilter = true
-            case .cawpile: matchesFilter = item.hasCawpile
+            case .structured: matchesFilter = item.hasStructuredRating
             case .unrated: matchesFilter = item.isUnrated
             case .starsOnly: matchesFilter = item.isStarsOnly
             }
@@ -29,7 +49,7 @@ struct HistoryLibraryView: View {
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !query.isEmpty else { return true }
             return item.displayTitle.lowercased().contains(query)
-                || item.displayAuthor.lowercased().contains(query)
+                || item.displaySubtitle.lowercased().contains(query)
         }
     }
 
@@ -37,9 +57,13 @@ struct HistoryLibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("Filter books", selection: $filter) {
-                        ForEach(HistoryFilter.allCases) { option in
-                            Text(option.rawValue).tag(option)
+                    if appState.enabledModules.count > 1 {
+                        ModuleSwitcherBar(appState: appState)
+                    }
+
+                    Picker("Filter \(activeModule.itemNounPlural)", selection: $filter) {
+                        ForEach(availableFilters) { option in
+                            Text(option.label(systemName: activeModule.systemName)).tag(option)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -50,7 +74,7 @@ struct HistoryLibraryView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.title2)
                                 .foregroundStyle(ZineTheme.secondaryInk)
-                            Text("No books match this filter")
+                            Text("No \(activeModule.itemNounPlural) match this filter")
                                 .font(.headline)
                                 .foregroundStyle(ZineTheme.ink)
                             Text("Try switching filters or clearing your search.")
@@ -79,20 +103,25 @@ struct HistoryLibraryView: View {
             }
             .background(ZineTheme.paper.ignoresSafeArea())
             .navigationTitle("History")
-            .searchable(text: $searchText, prompt: "Search title or author")
+            .searchable(text: $searchText, prompt: "Search title or \(activeModule.creatorLabel.lowercased())")
             .refreshable {
-                await appState.loadBooks()
+                await appState.loadActiveModule()
             }
             .sheet(item: $selectedItem) { item in
                 BookRatingDetailSheet(appState: appState, item: item)
             }
+            .onChange(of: appState.activeModuleID) { _, _ in
+                if !availableFilters.contains(filter) {
+                    filter = .all
+                }
+            }
         }
     }
 
-    private func historyRow(_ item: ReadingHistoryItem) -> some View {
+    private func historyRow(_ item: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                BookCoverView(item: item, client: appState.liveClient, width: 48, height: 70, cornerRadius: 7)
+                MediaCoverView(item: item, client: appState.liveClient, width: 48, height: 70, cornerRadius: 7)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.displayTitle)
@@ -101,7 +130,7 @@ struct HistoryLibraryView: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
-                    Text(item.displayAuthor)
+                    Text(item.displaySubtitle)
                         .font(.footnote)
                         .foregroundStyle(ZineTheme.secondaryInk)
                         .lineLimit(1)
@@ -114,9 +143,9 @@ struct HistoryLibraryView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let cawpile = item.cawpile {
+                if let rating = item.rating {
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text(CawpileEngine.formattedScore(cawpile.score))
+                        Text(RatingEngine.formattedScore(rating.score))
                             .font(.title3.weight(.heavy))
                             .monospacedDigit()
                             .foregroundStyle(ZineTheme.cobalt)
@@ -142,8 +171,11 @@ struct HistoryLibraryView: View {
                 }
             }
 
-            if let cawpile = item.cawpile {
-                MiniCawpileStrip(scores: cawpile.scores.dictionary)
+            if let rating = item.rating {
+                MiniRatingStrip(
+                    criteria: activeModule.criteria(for: rating.variantID),
+                    scores: rating.scores
+                )
             }
         }
         .padding(12)

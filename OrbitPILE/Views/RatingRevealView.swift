@@ -2,28 +2,51 @@ import SwiftUI
 
 struct RatingRevealView: View {
     @Bindable var appState: AppState
-    let item: ReadingHistoryItem
-    let variant: CawpileVariant
-    let scores: [CawpileSlot: Int]
+    let item: MediaItem
+    let module: any RatingModulePlugin
+    let variantID: String
+    let scores: [String: Int]
     @Binding var didSave: Bool
 
-    let onEditSlot: (CawpileSlot) -> Void
+    let onEditCriterion: (String) -> Void
     let onDone: () -> Void
-    let onRateNext: (ReadingHistoryItem) -> Void
+    let onRateNext: (MediaItem) -> Void
 
     @State private var isSaving = false
     @State private var saveError: String?
 
-    private var completeScores: CawpileScores? {
-        CawpileScores(dictionary: scores)
+    private var criteria: [RatingCriterion] {
+        module.criteria(for: variantID)
+    }
+
+    private var isComplete: Bool {
+        !criteria.isEmpty && criteria.allSatisfy { scores[$0.id] != nil }
     }
 
     private var computedScore: Double {
-        completeScores.map { CawpileEngine.score(for: $0) } ?? 0
+        RatingEngine.score(for: scores, criteria: criteria)
     }
 
     private var computedStars: Double {
-        CawpileEngine.stars(for: computedScore)
+        RatingEngine.stars(for: computedScore)
+    }
+
+    private var variantDisplayName: String {
+        module.variant(for: variantID).displayName
+    }
+
+    private var saveButtonTitle: String {
+        if module.id == BooksModulePlugin.moduleID {
+            return appState.connectionMode.isDemo ? "Save to Demo Library" : "Save to BookOrbit"
+        }
+        return "Save to \(module.displayName) Library"
+    }
+
+    private var starDestinationLabel: String {
+        if module.id == BooksModulePlugin.moduleID {
+            return "\(RatingEngine.formattedStars(computedStars)) stars in BookOrbit"
+        }
+        return "\(RatingEngine.formattedStars(computedStars)) stars"
     }
 
     var body: some View {
@@ -43,14 +66,13 @@ struct RatingRevealView: View {
 
     private var reviewContent: some View {
         VStack(spacing: 14) {
-            // Final score stamp card
             VStack(spacing: 8) {
-                Text("Your CAWPILE Score")
+                Text("Your \(module.systemName) Score")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(ZineTheme.cobalt)
 
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(CawpileEngine.formattedScore(computedScore))
+                    Text(RatingEngine.formattedScore(computedScore))
                         .font(.system(size: 48, weight: .black, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(ZineTheme.ink)
@@ -62,7 +84,7 @@ struct RatingRevealView: View {
 
                 StarRatingView(stars: computedStars, size: .title3, tint: ZineTheme.coral)
 
-                Text("\(CawpileEngine.formattedStars(computedStars)) stars in BookOrbit")
+                Text(starDestinationLabel)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(ZineTheme.coral)
 
@@ -79,14 +101,13 @@ struct RatingRevealView: View {
             .padding(.trailing, 4)
             .padding(.bottom, 4)
 
-            // Tappable 7-letter summary grid
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Tap any letter to adjust")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(ZineTheme.cobalt)
                     Spacer()
-                    Text(variant.displayName)
+                    Text(variantDisplayName)
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -96,20 +117,20 @@ struct RatingRevealView: View {
                 }
 
                 VStack(spacing: 6) {
-                    ForEach(CawpileSlot.allCases) { slot in
-                        let score = scores[slot] ?? 0
+                    ForEach(criteria) { criterion in
+                        let score = scores[criterion.id] ?? 0
                         Button {
-                            onEditSlot(slot)
+                            onEditCriterion(criterion.id)
                         } label: {
                             HStack(spacing: 12) {
-                                Text(slot.letter)
+                                Text(criterion.code)
                                     .font(.caption.weight(.black))
                                     .frame(width: 28, height: 28)
                                     .foregroundStyle(.white)
                                     .background(ZineTheme.scoreColor(score))
                                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                                Text(CawpileGuide.slotName(for: slot, variant: variant))
+                                Text(criterion.name)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(ZineTheme.ink)
 
@@ -164,7 +185,7 @@ struct RatingRevealView: View {
                     } else {
                         Image(systemName: "checkmark.seal.fill")
                     }
-                    Text(appState.connectionMode.isDemo ? "Save to Demo Library" : "Save to BookOrbit")
+                    Text(saveButtonTitle)
                         .font(.headline.weight(.bold))
                 }
                 .frame(maxWidth: .infinity, minHeight: 50)
@@ -173,7 +194,7 @@ struct RatingRevealView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(isSaving || completeScores == nil)
+            .disabled(isSaving || !isComplete)
         }
     }
 
@@ -194,14 +215,14 @@ struct RatingRevealView: View {
                 .font(.largeTitle.weight(.heavy))
                 .foregroundStyle(ZineTheme.ink)
 
-            Text("\(item.displayTitle) is rated \(CawpileEngine.formattedScore(computedScore)) / 10 (\(CawpileEngine.formattedStars(computedStars)) stars).")
+            Text("\(item.displayTitle) is rated \(RatingEngine.formattedScore(computedScore)) / 10 (\(RatingEngine.formattedStars(computedStars)) stars).")
                 .font(.body)
                 .foregroundStyle(ZineTheme.secondaryInk)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
 
             VStack(spacing: 10) {
-                if let next = appState.nextUnratedAfterCurrent {
+                if let next = appState.nextUnratedAfterCurrent(in: module.id) {
                     Button {
                         onRateNext(next)
                     } label: {
@@ -241,16 +262,13 @@ struct RatingRevealView: View {
     }
 
     private func submitRating() async {
-        guard let completeScores else { return }
+        guard isComplete else { return }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
 
         do {
-            try await appState.saveCawpile(
-                for: item,
-                request: SaveCawpileRequest(variant: variant, scores: completeScores)
-            )
+            try await appState.saveRating(for: item, variantID: variantID, scores: scores)
             HapticEngine.savedSuccess(enabled: appState.hapticsEnabled)
             didSave = true
         } catch {

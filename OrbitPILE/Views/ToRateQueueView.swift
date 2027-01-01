@@ -2,34 +2,47 @@ import SwiftUI
 
 struct ToRateQueueView: View {
     @Bindable var appState: AppState
+    @State private var showAddSheet = false
+
+    private var activeModule: any RatingModulePlugin {
+        appState.activeModule
+    }
+
+    private var isBooks: Bool {
+        activeModule.id == BooksModulePlugin.moduleID
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let error = appState.errorMessage {
+                VStack(alignment: .leading, spacing: 20) {
+                    if appState.enabledModules.count > 1 {
+                        ModuleSwitcherBar(appState: appState)
+                    }
+
+                    if isBooks, let error = appState.errorMessage {
                         errorBanner(error)
                     }
 
-                    if let featured = appState.featuredNextItem {
+                    if let featured = appState.activeFeaturedNextItem {
                         featuredCard(for: featured)
                     } else if !appState.isLoading {
                         allCaughtUpState
                     }
 
-                    let otherDrafts = appState.draftItems.filter { $0.id != appState.featuredNextItem?.id }
+                    let otherDrafts = appState.activeDraftItems.filter { $0.id != appState.activeFeaturedNextItem?.id }
                     if !otherDrafts.isEmpty {
                         queueSection(title: "Saved Drafts", items: otherDrafts, style: .draft)
                     }
 
-                    let remainingUnrated = appState.unratedItems.filter { $0.id != appState.featuredNextItem?.id }
+                    let remainingUnrated = appState.activeUnratedItems.filter { $0.id != appState.activeFeaturedNextItem?.id }
                     if !remainingUnrated.isEmpty {
                         queueSection(title: "Finished Recently", items: remainingUnrated, style: .unrated)
                     }
 
-                    let upgrades = appState.starsOnlyItems.filter { $0.id != appState.featuredNextItem?.id }
+                    let upgrades = appState.activeStarsOnlyItems.filter { $0.id != appState.activeFeaturedNextItem?.id }
                     if !upgrades.isEmpty {
-                        queueSection(title: "Upgrade Stars to CAWPILE", items: upgrades, style: .starsOnly)
+                        queueSection(title: "Upgrade Stars to \(activeModule.systemName)", items: upgrades, style: .starsOnly)
                     }
                 }
                 .padding(.horizontal, 18)
@@ -41,27 +54,49 @@ struct ToRateQueueView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        appState.selectedTab = .server
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(appState.connectionMode.isDemo ? ZineTheme.cobalt : ZineTheme.teal)
-                                .frame(width: 7, height: 7)
-                            Text(appState.connectionMode.badgeLabel)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(ZineTheme.cobalt)
+                    HStack(spacing: 8) {
+                        if activeModule.supportsManualAdd {
+                            Button {
+                                showAddSheet = true
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.body.weight(.bold))
+                                    .foregroundStyle(ZineTheme.cobalt)
+                            }
+                            .accessibilityLabel("Add \(activeModule.itemNounSingular)")
                         }
-                        .padding(.horizontal, 4)
+
+                        Button {
+                            appState.selectedTab = .server
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(statusDotColor)
+                                    .frame(width: 7, height: 7)
+                                Text(statusBadgeLabel)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(ZineTheme.cobalt)
+                            }
+                            .padding(.horizontal, 4)
+                        }
+                        .accessibilityLabel("Status: \(statusBadgeLabel). Opens Settings.")
                     }
-                    .accessibilityLabel("Connection: \(appState.connectionMode.badgeLabel). Opens Server settings.")
                 }
             }
             .refreshable {
-                await appState.loadBooks()
+                await appState.loadActiveModule()
+            }
+            .sheet(isPresented: $showAddSheet) {
+                AddMediaItemSheet(appState: appState, module: activeModule) { created, rateNow in
+                    if rateNow {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            appState.startRating(created)
+                        }
+                    }
+                }
             }
             .overlay {
-                if appState.isLoading && appState.items.isEmpty {
+                if isBooks && appState.isLoading && appState.items.isEmpty {
                     ProgressView("Loading finished books…")
                         .padding(20)
                         .zineCard()
@@ -70,23 +105,41 @@ struct ToRateQueueView: View {
         }
     }
 
-    private func featuredCard(for item: ReadingHistoryItem) -> some View {
-        let draft = appState.drafts[item.id]
+    private var statusDotColor: Color {
+        if isBooks {
+            return appState.connectionMode.isDemo ? ZineTheme.cobalt : ZineTheme.teal
+        }
+        return ZineTheme.teal
+    }
+
+    private var statusBadgeLabel: String {
+        if isBooks {
+            return appState.connectionMode.badgeLabel
+        }
+        return "Local"
+    }
+
+    private func featuredCard(for item: MediaItem) -> some View {
+        let draft = appState.draft(for: item)
+        let variantID = draft?.variantID ?? item.rating?.variantID ?? activeModule.defaultVariantID
+        let criteria = activeModule.criteria(for: variantID)
         let scores = draft?.scores ?? [:]
         let ctaLabel: String = {
             if let draft {
-                let nextName = CawpileGuide.slotName(for: draft.currentSlot, variant: draft.variant)
+                let nextName = activeModule.criterion(id: draft.currentCriterionID, variantID: draft.variantID)?.name
+                    ?? criteria.first?.name
+                    ?? "Step 1"
                 return "Resume at \(nextName)"
             }
             if item.isStarsOnly {
-                return "Upgrade with CAWPILE"
+                return "Upgrade with \(activeModule.systemName)"
             }
-            return "Start CAWPILE Rating"
+            return "Start \(activeModule.systemName) Rating"
         }()
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 14) {
-                BookCoverView(item: item, client: appState.liveClient, width: 78, height: 114, cornerRadius: 9)
+                MediaCoverView(item: item, client: appState.liveClient, width: 78, height: 114, cornerRadius: 9)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.displayTitle)
@@ -94,18 +147,21 @@ struct ToRateQueueView: View {
                         .foregroundStyle(ZineTheme.ink)
                         .lineLimit(3)
 
-                    Text(item.displayAuthor)
+                    Text(item.displaySubtitle)
                         .font(.subheadline)
                         .foregroundStyle(ZineTheme.secondaryInk)
                         .lineLimit(2)
 
-                    // Status & metadata chips live calmly beneath the title
-                    FlowMetaRow(items: metadataChips(for: item, draft: draft))
+                    FlowMetaRow(items: metadataChips(for: item, draft: draft, totalSteps: criteria.count))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            MiniCawpileStrip(scores: scores, activeSlot: draft?.currentSlot ?? .c)
+            MiniRatingStrip(
+                criteria: criteria,
+                scores: scores,
+                activeCriterionID: draft?.currentCriterionID ?? criteria.first?.id
+            )
 
             Button {
                 HapticEngine.stampPress(enabled: appState.hapticsEnabled)
@@ -127,7 +183,7 @@ struct ToRateQueueView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens the step-by-step CAWPILE rating flow for \(item.displayTitle).")
+            .accessibilityHint("Opens the step-by-step \(activeModule.systemName) rating flow for \(item.displayTitle).")
         }
         .padding(18)
         .zineHeroCard()
@@ -135,20 +191,19 @@ struct ToRateQueueView: View {
         .padding(.bottom, 4)
     }
 
-    private func metadataChips(for item: ReadingHistoryItem, draft: CawpileDraft?) -> [ChipSpec] {
+    private func metadataChips(for item: MediaItem, draft: ModuleDraft?, totalSteps: Int) -> [ChipSpec] {
         var chips: [ChipSpec] = []
         if let draft {
-            chips.append(.init(text: "\(draft.scoredCount)/7 saved", isAccent: true))
+            let count = draft.scoredCount(for: activeModule.criteria(for: draft.variantID))
+            chips.append(.init(text: "\(count)/\(totalSteps) saved", isAccent: true))
         } else if let stars = item.effectiveStars, item.isStarsOnly {
-            chips.append(.init(text: "\(CawpileEngine.formattedStars(stars)) stars only", isAccent: true))
+            chips.append(.init(text: "\(RatingEngine.formattedStars(stars)) stars only", isAccent: true))
         }
         if let finished = item.finishedLabel {
             chips.append(.init(text: finished, isAccent: false))
         }
-        if let pages = item.pageCount, pages > 0 {
-            chips.append(.init(text: "\(pages) pp", isAccent: false))
-        } else if item.format == "audiobook" {
-            chips.append(.init(text: "Audio", isAccent: false))
+        for detail in item.metadataChips {
+            chips.append(.init(text: detail, isAccent: false))
         }
         return chips
     }
@@ -157,7 +212,7 @@ struct ToRateQueueView: View {
         case draft, unrated, starsOnly
     }
 
-    private func queueSection(title: String, items: [ReadingHistoryItem], style: RowStyle) -> some View {
+    private func queueSection(title: String, items: [MediaItem], style: RowStyle) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(title)
@@ -178,7 +233,7 @@ struct ToRateQueueView: View {
                         appState.startRating(item)
                     } label: {
                         HStack(spacing: 12) {
-                            BookCoverView(item: item, client: appState.liveClient, width: 46, height: 68, cornerRadius: 7)
+                            MediaCoverView(item: item, client: appState.liveClient, width: 46, height: 68, cornerRadius: 7)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.displayTitle)
@@ -205,19 +260,21 @@ struct ToRateQueueView: View {
         }
     }
 
-    private func rowSubtitle(for item: ReadingHistoryItem) -> String {
+    private func rowSubtitle(for item: MediaItem) -> String {
         if let finished = item.finishedLabel {
-            return "\(item.displayAuthor) · \(finished)"
+            return "\(item.displaySubtitle) · \(finished)"
         }
-        return item.displayAuthor
+        return item.displaySubtitle
     }
 
     @ViewBuilder
-    private func rowBadge(for item: ReadingHistoryItem, style: RowStyle) -> some View {
+    private func rowBadge(for item: MediaItem, style: RowStyle) -> some View {
         switch style {
         case .draft:
-            let count = appState.drafts[item.id]?.scoredCount ?? 0
-            Text("\(count)/7")
+            let draft = appState.draft(for: item)
+            let criteria = activeModule.criteria(for: draft?.variantID ?? activeModule.defaultVariantID)
+            let count = draft?.scoredCount(for: criteria) ?? 0
+            Text("\(count)/\(criteria.count)")
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
                 .padding(.horizontal, 10)
@@ -229,7 +286,7 @@ struct ToRateQueueView: View {
             HStack(spacing: 3) {
                 Image(systemName: "star.fill")
                     .font(.caption2)
-                Text(CawpileEngine.formattedStars(item.effectiveStars ?? 0))
+                Text(RatingEngine.formattedStars(item.effectiveStars ?? 0))
                     .font(.caption.weight(.bold))
                     .monospacedDigit()
             }
@@ -254,26 +311,44 @@ struct ToRateQueueView: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 46))
                 .foregroundStyle(ZineTheme.teal)
-            Text("Every finished book is rated")
+            Text("Every finished \(activeModule.itemNounSingular) is rated")
                 .font(.title3.weight(.heavy))
                 .foregroundStyle(ZineTheme.ink)
+                .multilineTextAlignment(.center)
             Text("You're all caught up. You can revisit or change any rating in History.")
                 .font(.subheadline)
                 .foregroundStyle(ZineTheme.secondaryInk)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
-            Button {
-                appState.selectedTab = .history
-            } label: {
-                Text("Browse History")
-                    .font(.headline.weight(.bold))
-                    .padding(.horizontal, 22)
-                    .frame(minHeight: 46)
-                    .foregroundStyle(.white)
-                    .background(ZineTheme.cobaltSolid)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            HStack(spacing: 10) {
+                if activeModule.supportsManualAdd {
+                    Button {
+                        showAddSheet = true
+                    } label: {
+                        Text("Add \(activeModule.itemNounSingular.capitalized)")
+                            .font(.headline.weight(.bold))
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 46)
+                            .foregroundStyle(.white)
+                            .background(ZineTheme.coralSolid)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    appState.selectedTab = .history
+                } label: {
+                    Text("Browse History")
+                        .font(.headline.weight(.bold))
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 46)
+                        .foregroundStyle(.white)
+                        .background(ZineTheme.cobaltSolid)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 36)

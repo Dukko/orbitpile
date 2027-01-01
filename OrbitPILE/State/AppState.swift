@@ -34,35 +34,55 @@ final class AppState {
     var isLoading = false
     var errorMessage: String?
     var activeRatingItem: ReadingHistoryItem?
+    var activeRatingMediaItem: MediaItem?
     var statusBanner: String?
 
+    let modules: [any RatingModulePlugin]
+    var enabledModuleIDs: [String]
+    var activeModuleID: String
+    var moduleItems: [String: [MediaItem]] = [:]
+    var moduleDrafts: [String: ModuleDraft] = [:]
+
     var hapticsEnabled: Bool {
-        didSet { UserDefaults.standard.set(hapticsEnabled, forKey: DefaultsKey.hapticsEnabled) }
+        didSet { defaults.set(hapticsEnabled, forKey: DefaultsKey.hapticsEnabled) }
     }
 
     var showVibeHelperByDefault: Bool {
-        didSet { UserDefaults.standard.set(showVibeHelperByDefault, forKey: DefaultsKey.showVibeHelper) }
+        didSet { defaults.set(showVibeHelperByDefault, forKey: DefaultsKey.showVibeHelper) }
     }
 
     private(set) var liveClient: BookOrbitClient?
     private let keychain: SecretStoring
     private let draftStore: DraftStore
+    private let localModuleStore: LocalModuleStore
+    private let moduleDraftStore: ModuleDraftStore
+    private let defaults: UserDefaults
 
     private enum DefaultsKey {
         static let connectionInfo = "orbitpile.connectionInfo"
         static let hapticsEnabled = "orbitpile.hapticsEnabled"
         static let showVibeHelper = "orbitpile.showVibeHelper"
         static let seededDemoDraft = "orbitpile.seededDemoDraft"
+        static let enabledModuleIDs = "orbitpile.enabledModuleIDs"
+        static let activeModuleID = "orbitpile.activeModuleID"
+        static let seededModules = "orbitpile.seededLocalModules"
     }
 
     init(
         keychain: SecretStoring = KeychainStore(),
-        draftStore: DraftStore = DraftStore()
+        draftStore: DraftStore = DraftStore(),
+        localModuleStore: LocalModuleStore = LocalModuleStore(),
+        moduleDraftStore: ModuleDraftStore = ModuleDraftStore(),
+        defaults: UserDefaults = .standard,
+        modules: [any RatingModulePlugin] = ModuleRegistry.builtIn
     ) {
         self.keychain = keychain
         self.draftStore = draftStore
+        self.localModuleStore = localModuleStore
+        self.moduleDraftStore = moduleDraftStore
+        self.defaults = defaults
+        self.modules = modules
 
-        let defaults = UserDefaults.standard
         if defaults.object(forKey: DefaultsKey.hapticsEnabled) == nil {
             self.hapticsEnabled = true
         } else {
@@ -74,11 +94,152 @@ final class AppState {
             self.showVibeHelperByDefault = defaults.bool(forKey: DefaultsKey.showVibeHelper)
         }
 
+        let storedEnabled = defaults.stringArray(forKey: DefaultsKey.enabledModuleIDs)
+        let normalizedEnabled = Self.normalizeModuleIDs(storedEnabled, available: modules)
+        self.enabledModuleIDs = normalizedEnabled
+
+        let storedActive = defaults.string(forKey: DefaultsKey.activeModuleID)
+        if let storedActive, normalizedEnabled.contains(storedActive) {
+            self.activeModuleID = storedActive
+        } else {
+            self.activeModuleID = normalizedEnabled[0]
+        }
+
         self.drafts = draftStore.loadAll()
+        self.moduleDrafts = moduleDraftStore.loadAll()
+        loadAllLocalModules()
         restoreConnectionOrStartDemo()
+        syncBooksModuleState()
     }
 
-    // MARK: - Derived Queues
+    // MARK: - Module Registry & Toggle Controls
+
+    var enabledModules: [any RatingModulePlugin] {
+        modules.filter { enabledModuleIDs.contains($0.id) }
+    }
+
+    var activeModule: any RatingModulePlugin {
+        module(for: activeModuleID) ?? enabledModules.first ?? modules[0]
+    }
+
+    func module(for id: String) -> (any RatingModulePlugin)? {
+        ModuleRegistry.module(id: id, in: modules)
+    }
+
+    func isModuleEnabled(_ id: String) -> Bool {
+        enabledModuleIDs.contains(id)
+    }
+
+    func canDisableModule(_ id: String) -> Bool {
+        !isModuleEnabled(id) || enabledModuleIDs.count > 1
+    }
+
+    @discardableResult
+    func setModuleEnabled(_ id: String, enabled: Bool) -> Bool {
+        guard module(for: id) != nil else { return false }
+
+        if enabled {
+            if !enabledModuleIDs.contains(id) {
+                var next = Set(enabledModuleIDs)
+                next.insert(id)
+                enabledModuleIDs = modules.map(\.id).filter { next.contains($0) }
+                defaults.set(enabledModuleIDs, forKey: DefaultsKey.enabledModuleIDs)
+            }
+            if id != BooksModulePlugin.moduleID {
+                ensureLocalModuleLoaded(id)
+            }
+            return true
+        } else {
+            guard enabledModuleIDs.count > 1 else {
+                return false
+            }
+            enabledModuleIDs.removeAll { $0 == id }
+            defaults.set(enabledModuleIDs, forKey: DefaultsKey.enabledModuleIDs)
+            if activeModuleID == id, let fallback = enabledModuleIDs.first {
+                activeModuleID = fallback
+                defaults.set(activeModuleID, forKey: DefaultsKey.activeModuleID)
+            }
+            if activeRatingMediaItem?.moduleID == id {
+                activeRatingMediaItem = nil
+                activeRatingItem = nil
+            }
+            return true
+        }
+    }
+
+    func selectModule(_ id: String) {
+        guard isModuleEnabled(id), module(for: id) != nil else { return }
+        activeModuleID = id
+        defaults.set(id, forKey: DefaultsKey.activeModuleID)
+        if id != BooksModulePlugin.moduleID {
+            ensureLocalModuleLoaded(id)
+        }
+    }
+
+    func setOnlyModuleEnabled(_ id: String) {
+        guard module(for: id) != nil else { return }
+        enabledModuleIDs = [id]
+        activeModuleID = id
+        defaults.set(enabledModuleIDs, forKey: DefaultsKey.enabledModuleIDs)
+        defaults.set(activeModuleID, forKey: DefaultsKey.activeModuleID)
+        if id != BooksModulePlugin.moduleID {
+            ensureLocalModuleLoaded(id)
+        }
+    }
+
+    // MARK: - Derived Active-Module Queues
+
+    func items(for moduleID: String) -> [MediaItem] {
+        moduleItems[moduleID] ?? []
+    }
+
+    func draft(for item: MediaItem) -> ModuleDraft? {
+        moduleDrafts[ModuleDraft.key(moduleID: item.moduleID, itemID: item.id)]
+    }
+
+    func draftItems(for moduleID: String) -> [MediaItem] {
+        items(for: moduleID)
+            .filter { draft(for: $0) != nil }
+            .sorted { (draft(for: $0)?.updatedAt ?? .distantPast) > (draft(for: $1)?.updatedAt ?? .distantPast) }
+    }
+
+    func unratedItems(for moduleID: String) -> [MediaItem] {
+        items(for: moduleID).filter { $0.isUnrated && draft(for: $0) == nil }
+    }
+
+    func starsOnlyItems(for moduleID: String) -> [MediaItem] {
+        items(for: moduleID).filter { $0.isStarsOnly && draft(for: $0) == nil }
+    }
+
+    func queueCount(for moduleID: String) -> Int {
+        draftItems(for: moduleID).count + unratedItems(for: moduleID).count
+    }
+
+    var activeItems: [MediaItem] {
+        items(for: activeModuleID)
+    }
+
+    var activeDraftItems: [MediaItem] {
+        draftItems(for: activeModuleID)
+    }
+
+    var activeUnratedItems: [MediaItem] {
+        unratedItems(for: activeModuleID)
+    }
+
+    var activeStarsOnlyItems: [MediaItem] {
+        starsOnlyItems(for: activeModuleID)
+    }
+
+    var activeFeaturedNextItem: MediaItem? {
+        activeDraftItems.first ?? activeUnratedItems.first ?? activeStarsOnlyItems.first
+    }
+
+    func nextUnratedAfterCurrent(in moduleID: String) -> MediaItem? {
+        draftItems(for: moduleID).first ?? unratedItems(for: moduleID).first
+    }
+
+    // MARK: - Derived Books Queues (kept for backwards compatibility)
 
     var draftItems: [ReadingHistoryItem] {
         items.filter { drafts[$0.id] != nil }
@@ -113,7 +274,7 @@ final class AppState {
 
     private func restoreConnectionOrStartDemo() {
         if
-            let data = UserDefaults.standard.data(forKey: DefaultsKey.connectionInfo),
+            let data = defaults.data(forKey: DefaultsKey.connectionInfo),
             let info = try? JSONDecoder().decode(ServerConnectionInfo.self, from: data),
             let url = URL(string: info.baseURLString)
         {
@@ -135,7 +296,48 @@ final class AppState {
             }
         }
 
-        activateDemo(resetSeedDraft: !UserDefaults.standard.bool(forKey: DefaultsKey.seededDemoDraft))
+        activateDemo(resetSeedDraft: !defaults.bool(forKey: DefaultsKey.seededDemoDraft))
+    }
+
+    private func loadAllLocalModules() {
+        for plugin in modules where plugin.id != BooksModulePlugin.moduleID {
+            if isModuleEnabled(plugin.id) || localModuleStore.loadItems(for: plugin.id) != nil {
+                ensureLocalModuleLoaded(plugin.id)
+            }
+        }
+    }
+
+    private func ensureLocalModuleLoaded(_ moduleID: String) {
+        guard moduleID != BooksModulePlugin.moduleID, let plugin = module(for: moduleID) else { return }
+
+        if let stored = localModuleStore.loadItems(for: moduleID) {
+            moduleItems[moduleID] = stored
+        } else {
+            let seeded = plugin.sampleItems()
+            moduleItems[moduleID] = seeded
+            localModuleStore.saveItems(seeded, for: moduleID)
+        }
+
+        var seededSet = Set(defaults.stringArray(forKey: DefaultsKey.seededModules) ?? [])
+        if !seededSet.contains(moduleID) {
+            if let seedDraft = plugin.initialSeedDraft() {
+                moduleDraftStore.save(seedDraft)
+                moduleDrafts[seedDraft.id] = seedDraft
+            }
+            seededSet.insert(moduleID)
+            defaults.set(Array(seededSet), forKey: DefaultsKey.seededModules)
+        }
+    }
+
+    private func syncBooksModuleState() {
+        moduleItems[BooksModulePlugin.moduleID] = items.map(BooksModulePlugin.mediaItem(from:))
+        let nonBookDrafts = moduleDrafts.filter { $0.value.moduleID != BooksModulePlugin.moduleID }
+        var merged = nonBookDrafts
+        for draft in drafts.values {
+            let converted = BooksModulePlugin.moduleDraft(from: draft)
+            merged[converted.id] = converted
+        }
+        moduleDrafts = merged
     }
 
     func activateDemo(resetSeedDraft: Bool = false) {
@@ -147,8 +349,9 @@ final class AppState {
             let seed = DemoBookRepository.initialSeedDraft()
             draftStore.save(seed)
             drafts[seed.attemptId] = seed
-            UserDefaults.standard.set(true, forKey: DefaultsKey.seededDemoDraft)
+            defaults.set(true, forKey: DefaultsKey.seededDemoDraft)
         }
+        syncBooksModuleState()
     }
 
     func resetDemoLibrary() {
@@ -160,11 +363,36 @@ final class AppState {
         statusBanner = "Demo Library reset with fresh sample books."
     }
 
+    func resetLocalModule(_ moduleID: String) {
+        guard moduleID != BooksModulePlugin.moduleID, let plugin = module(for: moduleID) else { return }
+        moduleDraftStore.removeAll(for: moduleID)
+        moduleDrafts = moduleDrafts.filter { $0.value.moduleID != moduleID }
+
+        let seeded = plugin.sampleItems()
+        moduleItems[moduleID] = seeded
+        localModuleStore.saveItems(seeded, for: moduleID)
+
+        if let seedDraft = plugin.initialSeedDraft() {
+            moduleDraftStore.save(seedDraft)
+            moduleDrafts[seedDraft.id] = seedDraft
+        }
+        statusBanner = "\(plugin.displayName) reset with sample \(plugin.itemNounPlural)."
+    }
+
+    func loadActiveModule() async {
+        if activeModuleID == BooksModulePlugin.moduleID {
+            await loadBooks()
+        } else {
+            ensureLocalModuleLoaded(activeModuleID)
+        }
+    }
+
     func loadBooks() async {
         guard let client = liveClient else {
             if items.isEmpty {
                 items = DemoBookRepository.initialBooks()
             }
+            syncBooksModuleState()
             return
         }
 
@@ -175,6 +403,7 @@ final class AppState {
         do {
             let page = try await client.fetchReadingHistory(offset: 0, limit: 150)
             items = page.items
+            syncBooksModuleState()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -243,22 +472,182 @@ final class AppState {
         keychain.delete(forKey: KeychainKeys.apiKey)
         keychain.delete(forKey: KeychainKeys.accessToken)
         keychain.delete(forKey: KeychainKeys.refreshToken)
-        UserDefaults.standard.removeObject(forKey: DefaultsKey.connectionInfo)
+        defaults.removeObject(forKey: DefaultsKey.connectionInfo)
         activateDemo(resetSeedDraft: false)
         statusBanner = "Switched back to Demo Library."
     }
 
     private func persistConnectionInfo(_ info: ServerConnectionInfo) {
         if let data = try? JSONEncoder().encode(info) {
-            UserDefaults.standard.set(data, forKey: DefaultsKey.connectionInfo)
+            defaults.set(data, forKey: DefaultsKey.connectionInfo)
         }
     }
 
-    // MARK: - Rating & Drafts
+    // MARK: - Local Item Creation
+
+    @discardableResult
+    func addLocalItem(
+        to moduleID: String,
+        title: String,
+        subtitle: String,
+        detail: String
+    ) -> MediaItem {
+        let plugin = module(for: moduleID) ?? activeModule
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSubtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDetail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+
+        let palette = Self.coverPalettes[abs(trimmedTitle.hashValue) % Self.coverPalettes.count]
+        let chips = trimmedDetail
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let newItem = MediaItem(
+            id: "\(moduleID)-\(UUID().uuidString.prefix(8).lowercased())",
+            moduleID: moduleID,
+            title: trimmedTitle.isEmpty ? "Untitled \(plugin.itemNounSingular.capitalized)" : trimmedTitle,
+            subtitle: trimmedSubtitle.isEmpty ? "Added manually" : trimmedSubtitle,
+            metadataChips: Array(chips.prefix(3)),
+            completedOn: formatter.string(from: Date()),
+            mediaKindSymbol: plugin.sfSymbol,
+            demoCoverStyle: DemoCoverStyle(
+                spineHex: palette.spine,
+                baseHex: palette.base,
+                accentHex: palette.accent,
+                inkHex: palette.ink,
+                badgeText: plugin.shortName
+            )
+        )
+
+        var list = moduleItems[moduleID] ?? []
+        list.insert(newItem, at: 0)
+        moduleItems[moduleID] = list
+        localModuleStore.saveItems(list, for: moduleID)
+        return newItem
+    }
+
+    // MARK: - Rating & Drafts (Unified)
+
+    func startRating(_ item: MediaItem) {
+        activeRatingMediaItem = item
+        if let book = item.bookOrbitItem {
+            activeRatingItem = book
+        } else {
+            activeRatingItem = nil
+        }
+    }
 
     func startRating(_ item: ReadingHistoryItem) {
+        let media = BooksModulePlugin.mediaItem(from: item)
         activeRatingItem = item
+        activeRatingMediaItem = media
     }
+
+    func saveDraft(
+        for item: MediaItem,
+        variantID: String,
+        scores: [String: Int],
+        currentCriterionID: String
+    ) {
+        if item.moduleID == BooksModulePlugin.moduleID,
+           let bookItem = item.bookOrbitItem,
+           let variant = CawpileVariant(rawValue: variantID),
+           let slot = CawpileSlot(rawValue: currentCriterionID) {
+            var slotScores: [CawpileSlot: Int] = [:]
+            for (k, v) in scores {
+                if let s = CawpileSlot(rawValue: k) {
+                    slotScores[s] = v
+                }
+            }
+            saveDraft(for: bookItem, variant: variant, scores: slotScores, currentSlot: slot)
+            return
+        }
+
+        let key = ModuleDraft.key(moduleID: item.moduleID, itemID: item.id)
+        guard !scores.isEmpty else {
+            discardDraft(for: item)
+            return
+        }
+
+        let draft = ModuleDraft(
+            moduleID: item.moduleID,
+            itemID: item.id,
+            itemTitle: item.displayTitle,
+            variantID: variantID,
+            scores: scores,
+            currentCriterionID: currentCriterionID,
+            updatedAt: Date()
+        )
+        moduleDraftStore.save(draft)
+        moduleDrafts[key] = draft
+    }
+
+    func discardDraft(for item: MediaItem) {
+        if item.moduleID == BooksModulePlugin.moduleID, let attemptId = item.externalID ?? item.bookOrbitItem?.id {
+            discardDraft(for: attemptId)
+            return
+        }
+        let key = ModuleDraft.key(moduleID: item.moduleID, itemID: item.id)
+        moduleDraftStore.remove(moduleID: item.moduleID, itemID: item.id)
+        moduleDrafts.removeValue(forKey: key)
+    }
+
+    func saveRating(
+        for item: MediaItem,
+        variantID: String,
+        scores: [String: Int]
+    ) async throws {
+        if item.moduleID == BooksModulePlugin.moduleID,
+           let bookItem = item.bookOrbitItem,
+           let request = BooksModulePlugin.cawpileRequest(variantID: variantID, scores: scores) {
+            try await saveCawpile(for: bookItem, request: request)
+            return
+        }
+
+        guard let plugin = module(for: item.moduleID) else { return }
+        let criteria = plugin.criteria(for: variantID)
+        let computedScore = RatingEngine.score(for: scores, criteria: criteria)
+        let computedStars = RatingEngine.stars(for: computedScore)
+        let rating = ModuleRating(
+            moduleID: item.moduleID,
+            variantID: variantID,
+            scores: scores,
+            score: computedScore,
+            stars: computedStars
+        )
+
+        var list = moduleItems[item.moduleID] ?? []
+        if let index = list.firstIndex(where: { $0.id == item.id }) {
+            list[index].rating = rating
+            list[index].existingStars = computedStars
+            moduleItems[item.moduleID] = list
+            localModuleStore.saveItems(list, for: item.moduleID)
+        }
+        discardDraft(for: item)
+    }
+
+    func removeRating(for item: MediaItem) async throws {
+        if item.moduleID == BooksModulePlugin.moduleID, let bookItem = item.bookOrbitItem {
+            try await removeCawpile(for: bookItem)
+            return
+        }
+
+        var list = moduleItems[item.moduleID] ?? []
+        if let index = list.firstIndex(where: { $0.id == item.id }) {
+            list[index].rating = nil
+            list[index].existingStars = nil
+            moduleItems[item.moduleID] = list
+            localModuleStore.saveItems(list, for: item.moduleID)
+        }
+        discardDraft(for: item)
+    }
+
+    // MARK: - Books Legacy Helpers
 
     func saveDraft(
         for item: ReadingHistoryItem,
@@ -281,33 +670,36 @@ final class AppState {
         )
         draftStore.save(draft)
         drafts[item.id] = draft
+        let converted = BooksModulePlugin.moduleDraft(from: draft)
+        moduleDrafts[converted.id] = converted
     }
 
     func discardDraft(for attemptId: Int) {
         draftStore.remove(attemptId: attemptId)
         drafts.removeValue(forKey: attemptId)
+        let key = ModuleDraft.key(moduleID: BooksModulePlugin.moduleID, itemID: BooksModulePlugin.itemID(forAttemptID: attemptId))
+        moduleDrafts.removeValue(forKey: key)
     }
 
     func saveCawpile(for item: ReadingHistoryItem, request: SaveCawpileRequest) async throws {
         if let client = liveClient {
-            let response = try await client.saveCawpile(
-                attemptId: item.id,
-                bookId: item.bookId,
-                request: request
+            let connector = BookOrbitServiceConnector(client: client)
+            let mediaItem = BooksModulePlugin.mediaItem(from: item)
+            let score = CawpileEngine.score(for: request.scores)
+            let moduleRating = ModuleRating(
+                moduleID: BooksModulePlugin.moduleID,
+                variantID: request.variant.rawValue,
+                scores: Dictionary(uniqueKeysWithValues: request.scores.dictionary.map { ($0.key.rawValue, $0.value) }),
+                score: score,
+                stars: CawpileEngine.stars(for: score)
             )
-            let fallbackScore = CawpileEngine.score(for: request.scores)
-            let fallbackStars = CawpileEngine.stars(for: fallbackScore)
-            updateItem(id: item.id) { current in
-                current.cawpile = response.cawpile ?? CawpileRating(
-                    variant: request.variant,
-                    scores: request.scores,
-                    score: fallbackScore
-                )
-                current.rating = response.rating ?? fallbackStars.rounded()
-                current.ratingExact = response.ratingExact ?? (fallbackStars.rounded() == fallbackStars ? nil : fallbackStars)
+            let updatedMedia = try await connector.submitRating(for: mediaItem, rating: moduleRating)
+            if let updatedBook = updatedMedia.bookOrbitItem {
+                updateItem(id: item.id) { current in
+                    current = updatedBook
+                }
             }
         } else {
-            // Demo mode writes immediately in memory.
             let computedScore = CawpileEngine.score(for: request.scores)
             let computedStars = CawpileEngine.stars(for: computedScore)
             updateItem(id: item.id) { current in
@@ -321,20 +713,46 @@ final class AppState {
             }
         }
         discardDraft(for: item.id)
+        syncBooksModuleState()
     }
 
     func removeCawpile(for item: ReadingHistoryItem) async throws {
         if let client = liveClient {
-            try await client.deleteCawpile(attemptId: item.id)
+            let connector = BookOrbitServiceConnector(client: client)
+            _ = try await connector.removeRating(for: BooksModulePlugin.mediaItem(from: item))
         }
         updateItem(id: item.id) { current in
             current.cawpile = nil
         }
         discardDraft(for: item.id)
+        syncBooksModuleState()
     }
 
     private func updateItem(id: Int, mutate: (inout ReadingHistoryItem) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         mutate(&items[index])
     }
+
+    private static func normalizeModuleIDs(
+        _ stored: [String]?,
+        available: [any RatingModulePlugin]
+    ) -> [String] {
+        let validSet = Set(available.map(\.id))
+        let filtered = (stored ?? []).filter { validSet.contains($0) }
+        if !filtered.isEmpty {
+            let selected = Set(filtered)
+            return available.map(\.id).filter { selected.contains($0) }
+        }
+        let defaults = available.filter(\.enabledByDefault).map(\.id)
+        if !defaults.isEmpty { return defaults }
+        return available.first.map { [$0.id] } ?? []
+    }
+
+    private static let coverPalettes: [(spine: String, base: String, accent: String, ink: String)] = [
+        ("#E0523E", "#1F4E8C", "#F4C26B", "#F6F1E7"),
+        ("#1F4E8C", "#C94C38", "#F7E6C4", "#FFFDF8"),
+        ("#D9961A", "#28665A", "#E9D9A9", "#F7F5EE"),
+        ("#E0523E", "#2E3557", "#F2A68D", "#F7F3EB"),
+        ("#28665A", "#B56A2B", "#F6E5B8", "#FFFDF8"),
+    ]
 }
