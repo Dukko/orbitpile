@@ -14,7 +14,7 @@ struct MoviesModulePlugin: RatingModulePlugin {
     let creatorLabel = "Director"
     let enabledByDefault = false
     let supportsManualAdd = true
-    let plannedServiceNames = ["Letterboxd", "Trakt", "Jellyfin"]
+    let plannedServiceNames = ["Refract", "Letterboxd", "Trakt", "Jellyfin"]
     let defaultVariantID = "narrative"
 
     let variants: [RatingVariantDefinition] = [

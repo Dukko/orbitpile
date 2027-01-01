@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   deleteCawpileRating,
   fetchAppInfo,
@@ -9,27 +9,72 @@ import {
   type ConnectionSettings,
   type ServerConfig,
 } from './lib/api';
-import { cawpileScore, cawpileStars, type CawpileSlot, type CawpileVariant, type PartialCawpileScores, type SaveCawpileRequest } from './lib/cawpile';
-import { createDemoBooks, createSeedDraft, effectiveStars, type CawpileDraft, type ReadingHistoryItem } from './lib/demoBooks';
+import { cawpileScore, cawpileStars, type CawpileSlot, type CawpileVariant, type PartialCawpileScores } from './lib/cawpile';
+import { createDemoBooks, createSeedDraft, type CawpileDraft, type ReadingHistoryItem } from './lib/demoBooks';
+import {
+  breakdownKey,
+  draftKey,
+  getModule,
+  mediaItemFromBook,
+  MODULES,
+  moduleDraftFromBookDraft,
+  refractValueForStars,
+  starsFromRefractValue,
+  type MediaItem,
+  type ModuleDraft,
+  type ModuleRating,
+  type RatingModuleId,
+} from './lib/modules';
+import {
+  deleteRefractRating,
+  fetchRefractGames,
+  fetchRefractMe,
+  fetchRefractMovies,
+  saveRefractRating,
+  type RefractConnectionSettings,
+} from './lib/refractApi';
 import {
   hasSeededDemo,
+  loadActiveModule,
   loadConnection,
   loadDrafts,
+  loadEnabledModules,
+  loadLocalModuleItems,
+  loadModuleDrafts,
   loadPrefs,
+  loadRefractBreakdowns,
+  loadRefractConnection,
+  loadSeededModules,
   markSeededDemo,
+  saveActiveModule,
   saveConnection,
   saveDrafts,
+  saveEnabledModules,
+  saveLocalModuleItems,
+  saveModuleDrafts,
   savePrefs,
+  saveRefractBreakdowns,
+  saveRefractConnection,
+  saveSeededModules,
   type UserPrefs,
 } from './lib/storage';
+import { AddItemModal } from './components/AddItemModal';
 import { BookDetailModal } from './components/BookDetailModal';
 import { HistoryView } from './components/HistoryView';
-import { BooksIcon, SealCheckIcon, SlidersIcon } from './components/Icons';
+import { SealCheckIcon, SlidersIcon } from './components/Icons';
+import { ModuleIcon } from './components/ModuleSwitcher';
 import { RatingStudio } from './components/RatingStudio';
 import { ServerView } from './components/ServerView';
 import { ToRateView } from './components/ToRateView';
 
 type TabId = 'toRate' | 'history' | 'server';
+
+const PALETTES = [
+  { spine: '#E0523E', base: '#1F4E8C', accent: '#F4C26B', ink: '#F6F1E7' },
+  { spine: '#1F4E8C', base: '#C94C38', accent: '#F7E6C4', ink: '#FFFDF8' },
+  { spine: '#D9961A', base: '#28665A', accent: '#E9D9A9', ink: '#F7F5EE' },
+  { spine: '#E0523E', base: '#2E3557', accent: '#F2A68D', ink: '#F7F3EB' },
+];
 
 export function App() {
   const [tab, setTab] = useState<TabId>('toRate');
@@ -37,64 +82,160 @@ export function App() {
     defaultServerUrl: null,
     allowCustomServer: true,
     serverHasApiKey: false,
+    serverHasRefractKey: false,
     version: '1.0.0',
   });
+
+  const [enabledModuleIds, setEnabledModuleIds] = useState<RatingModuleId[]>(() => loadEnabledModules());
+  const [activeModuleId, setActiveModuleId] = useState<RatingModuleId>(() => loadActiveModule(loadEnabledModules()));
+
   const [connection, setConnection] = useState<ConnectionSettings | null>(() => loadConnection());
-  const [items, setItems] = useState<ReadingHistoryItem[]>([]);
-  const [drafts, setDrafts] = useState<Record<number, CawpileDraft>>(() => loadDrafts());
+  const [books, setBooks] = useState<ReadingHistoryItem[]>([]);
+  const [bookDrafts, setBookDrafts] = useState<Record<number, CawpileDraft>>(() => loadDrafts());
+
+  const [refractConnection, setRefractConnection] = useState<RefractConnectionSettings | null>(() => loadRefractConnection());
+  const [refractBreakdowns, setRefractBreakdowns] = useState<Record<string, ModuleRating>>(() => loadRefractBreakdowns());
+  const [localModuleItems, setLocalModuleItems] = useState<Partial<Record<RatingModuleId, MediaItem[]>>>(() => loadLocalModuleItems());
+  const [moduleDrafts, setModuleDrafts] = useState<Record<string, ModuleDraft>>(() => loadModuleDrafts());
+
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
-  const [activeRatingItem, setActiveRatingItem] = useState<ReadingHistoryItem | null>(null);
-  const [detailItem, setDetailItem] = useState<ReadingHistoryItem | null>(null);
+  const [activeRatingItem, setActiveRatingItem] = useState<MediaItem | null>(null);
+  const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
+  const [showAddModal, setShowAddModal] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [refractError, setRefractError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
-  // Sync theme override to <html>
   useEffect(() => {
     const root = document.documentElement;
-    if (prefs.theme === 'auto') {
-      root.removeAttribute('data-theme');
-    } else {
-      root.setAttribute('data-theme', prefs.theme);
-    }
+    if (prefs.theme === 'auto') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', prefs.theme);
     savePrefs(prefs);
   }, [prefs]);
+
+  const ensureLocalModuleSeeded = useCallback((id: 'movies' | 'games') => {
+    const mod = getModule(id);
+    setLocalModuleItems((prev) => {
+      if (prev[id]) return prev;
+      const next = { ...prev, [id]: mod.sampleItems() };
+      saveLocalModuleItems(next);
+      return next;
+    });
+    const seeded = loadSeededModules();
+    if (!seeded.includes(id)) {
+      const seed = mod.initialSeedDraft();
+      if (seed) {
+        setModuleDrafts((prev) => {
+          const next = { ...prev, [seed.key]: seed };
+          saveModuleDrafts(next);
+          return next;
+        });
+      }
+      saveSeededModules([...seeded, id]);
+    }
+  }, []);
 
   const loadLiveBooks = useCallback(async (conn: ConnectionSettings) => {
     setErrorMessage(null);
     try {
       const page = await fetchReadingHistory(conn);
-      setItems(page.items);
+      setBooks(page.items);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to load reading history.');
     }
   }, []);
 
-  // Bootstrap server config & initial books (plus optional ?studio=1 / ?tab= query params)
+  const loadRefractLibraries = useCallback(
+    async (conn: RefractConnectionSettings, breakdowns: Record<string, ModuleRating>) => {
+      setRefractError(null);
+      try {
+        const [movies, games] = await Promise.all([
+          fetchRefractMovies(conn, breakdowns),
+          fetchRefractGames(conn, breakdowns),
+        ]);
+        setLocalModuleItems((prev) => {
+          const next = { ...prev, movies, games };
+          return next;
+        });
+      } catch (err) {
+        setRefractError(err instanceof Error ? err.message : 'Unable to load Refract library.');
+      }
+    },
+    []
+  );
+
+  // Bootstrap config, modules, BookOrbit, and Refract
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const paramTab = params.get('tab');
     if (paramTab === 'history' || paramTab === 'server' || paramTab === 'toRate') {
       setTab(paramTab);
     }
+    if (params.get('modules') === 'all') {
+      const allIds: RatingModuleId[] = ['books', 'movies', 'games'];
+      setEnabledModuleIds(allIds);
+      saveEnabledModules(allIds);
+      ensureLocalModuleSeeded('movies');
+      ensureLocalModuleSeeded('games');
+    } else {
+      const initialEnabled = loadEnabledModules();
+      if (initialEnabled.includes('movies')) ensureLocalModuleSeeded('movies');
+      if (initialEnabled.includes('games')) ensureLocalModuleSeeded('games');
+    }
+    const paramMod = params.get('module');
+    if (paramMod === 'books' || paramMod === 'movies' || paramMod === 'games') {
+      const targetMod: RatingModuleId = paramMod;
+      setEnabledModuleIds((prev) => {
+        if (prev.includes(targetMod)) return prev;
+        const next: RatingModuleId[] = [...prev, targetMod];
+        saveEnabledModules(next);
+        return next;
+      });
+      if (targetMod !== 'books') ensureLocalModuleSeeded(targetMod);
+      setActiveModuleId(targetMod);
+      saveActiveModule(targetMod);
+    }
 
     const startDemo = (resetSeed: boolean) => {
-      const books = createDemoBooks();
-      setItems(books);
+      const demo = createDemoBooks();
+      setBooks(demo);
       if (resetSeed) {
         const seed = createSeedDraft();
         const nextDrafts = { ...loadDrafts(), [seed.attemptId]: seed };
-        setDrafts(nextDrafts);
+        setBookDrafts(nextDrafts);
         saveDrafts(nextDrafts);
         markSeededDemo();
       }
-      if (params.get('studio') === '1') {
-        setActiveRatingItem(books[0]);
+      if (params.get('studio') === '1' && (!paramMod || paramMod === 'books')) {
+        setActiveRatingItem(mediaItemFromBook(demo[0]));
       }
     };
 
     (async () => {
       const cfg = await fetchServerConfig();
       setServerConfig(cfg);
+
+      const savedRefract = loadRefractConnection();
+      if (savedRefract) {
+        setRefractConnection(savedRefract);
+        await loadRefractLibraries(savedRefract, loadRefractBreakdowns());
+      } else if (cfg.serverHasRefractKey && (loadEnabledModules().includes('movies') || loadEnabledModules().includes('games'))) {
+        try {
+          const me = await fetchRefractMe({ authKind: 'serverKey', token: '' });
+          const autoRefract: RefractConnectionSettings = {
+            authKind: 'serverKey',
+            token: '',
+            username: me.username,
+            displayName: me.display_name,
+            scopes: me.credential?.scopes ?? [],
+          };
+          setRefractConnection(autoRefract);
+          saveRefractConnection(autoRefract);
+          await loadRefractLibraries(autoRefract, loadRefractBreakdowns());
+        } catch {
+          // keep local library
+        }
+      }
 
       const savedConn = loadConnection();
       if (savedConn) {
@@ -122,92 +263,309 @@ export function App() {
           await loadLiveBooks(ready);
           return;
         } catch {
-          // fall back to demo mode if upstream is temporarily unreachable
+          // fall back to demo
         }
       }
 
       startDemo(!hasSeededDemo());
     })();
-  }, [loadLiveBooks]);
+  }, [ensureLocalModuleSeeded, loadLiveBooks, loadRefractLibraries]);
+
+  const allItemsByModule: Record<RatingModuleId, MediaItem[]> = useMemo(
+    () => ({
+      books: books.map(mediaItemFromBook),
+      movies: localModuleItems.movies ?? [],
+      games: localModuleItems.games ?? [],
+    }),
+    [books, localModuleItems]
+  );
+
+  const mergedDrafts: Record<string, ModuleDraft> = useMemo(() => {
+    const out: Record<string, ModuleDraft> = { ...moduleDrafts };
+    for (const d of Object.values(bookDrafts)) {
+      const converted = moduleDraftFromBookDraft(d);
+      out[converted.key] = converted;
+    }
+    return out;
+  }, [bookDrafts, moduleDrafts]);
+
+  const queueCounts: Record<RatingModuleId, number> = useMemo(() => {
+    const countFor = (id: RatingModuleId) =>
+      allItemsByModule[id].filter(
+        (item) => Boolean(mergedDrafts[draftKey(id, item.id)]) || (!item.rating && item.existingStars === null)
+      ).length;
+    return {
+      books: countFor('books'),
+      movies: countFor('movies'),
+      games: countFor('games'),
+    };
+  }, [allItemsByModule, mergedDrafts]);
+
+  const moduleCounts: Record<RatingModuleId, number> = {
+    books: allItemsByModule.books.length,
+    movies: allItemsByModule.movies.length,
+    games: allItemsByModule.games.length,
+  };
+
+  const enabledModules = MODULES.filter((m) => enabledModuleIds.includes(m.id));
+  const activeModule = getModule(activeModuleId);
+  const activeItems = allItemsByModule[activeModuleId];
+  const activeIsRefract = Boolean(refractConnection && (activeModuleId === 'movies' || activeModuleId === 'games'));
+
+  const handleToggleModule = (id: RatingModuleId, enabled: boolean) => {
+    setEnabledModuleIds((prev) => {
+      let next: RatingModuleId[];
+      if (enabled) {
+        if (prev.includes(id)) return prev;
+        next = MODULES.map((m) => m.id).filter((mId) => mId === id || prev.includes(mId));
+        if (id !== 'books' && !refractConnection) ensureLocalModuleSeeded(id);
+      } else {
+        if (prev.length <= 1) return prev;
+        next = prev.filter((x) => x !== id);
+        if (activeModuleId === id) {
+          const fallback = next[0];
+          setActiveModuleId(fallback);
+          saveActiveModule(fallback);
+        }
+      }
+      saveEnabledModules(next);
+      return next;
+    });
+  };
+
+  const handleSelectModule = (id: RatingModuleId) => {
+    if (!enabledModuleIds.includes(id)) return;
+    setActiveModuleId(id);
+    saveActiveModule(id);
+    if (id !== 'books' && !refractConnection) ensureLocalModuleSeeded(id);
+  };
 
   const handleSaveDraft = (
-    item: ReadingHistoryItem,
-    variant: CawpileVariant,
+    item: MediaItem,
+    variantId: string,
     scores: PartialCawpileScores,
     currentSlot: CawpileSlot
   ) => {
     const hasAny = Object.keys(scores).length > 0;
-    setDrafts((prev) => {
+    if (item.moduleId === 'books' && item.bookOrbitItem) {
+      const attemptId = item.bookOrbitItem.id;
+      const variant: CawpileVariant = variantId === 'nonfiction' ? 'nonfiction' : 'fiction';
+      setBookDrafts((prev) => {
+        const next = { ...prev };
+        if (!hasAny) delete next[attemptId];
+        else {
+          next[attemptId] = {
+            attemptId,
+            bookId: item.bookOrbitItem!.bookId,
+            bookTitle: item.title,
+            variant,
+            scores,
+            currentSlot,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        saveDrafts(next);
+        return next;
+      });
+      return;
+    }
+
+    const key = draftKey(item.moduleId, item.id);
+    setModuleDrafts((prev) => {
       const next = { ...prev };
-      if (!hasAny) {
-        delete next[item.id];
-      } else {
-        next[item.id] = {
-          attemptId: item.id,
-          bookId: item.bookId,
-          bookTitle: item.title || 'Untitled Book',
-          variant,
+      if (!hasAny) delete next[key];
+      else {
+        next[key] = {
+          key,
+          moduleId: item.moduleId,
+          itemId: item.id,
+          itemTitle: item.title,
+          variantId,
           scores,
           currentSlot,
           updatedAt: new Date().toISOString(),
         };
       }
-      saveDrafts(next);
+      saveModuleDrafts(next);
       return next;
     });
   };
 
-  const clearDraft = (attemptId: number) => {
-    setDrafts((prev) => {
-      if (!prev[attemptId]) return prev;
+  const clearDraftForItem = (item: MediaItem) => {
+    if (item.moduleId === 'books' && item.bookOrbitItem) {
+      const attemptId = item.bookOrbitItem.id;
+      setBookDrafts((prev) => {
+        if (!prev[attemptId]) return prev;
+        const next = { ...prev };
+        delete next[attemptId];
+        saveDrafts(next);
+        return next;
+      });
+      return;
+    }
+    const key = draftKey(item.moduleId, item.id);
+    setModuleDrafts((prev) => {
+      if (!prev[key]) return prev;
       const next = { ...prev };
-      delete next[attemptId];
-      saveDrafts(next);
+      delete next[key];
+      saveModuleDrafts(next);
       return next;
     });
   };
 
-  const handleCommitRating = async (item: ReadingHistoryItem, request: SaveCawpileRequest) => {
-    const fallbackScore = cawpileScore(request.scores);
-    const fallbackStars = cawpileStars(fallbackScore);
+  const handleCommitRating = async (item: MediaItem, variantId: string, scores: Record<CawpileSlot, number>) => {
+    const score = cawpileScore(scores);
+    const stars = cawpileStars(score);
 
-    if (connection) {
-      const res = await saveCawpileRating(connection, item.id, item.bookId, request);
-      setItems((prev) =>
-        prev.map((row) =>
-          row.id === item.id
-            ? {
-                ...row,
-                cawpile: res.cawpile ?? { variant: request.variant, scores: request.scores, score: fallbackScore },
-                rating: res.rating ?? Math.round(fallbackStars),
-                ratingExact: res.ratingExact ?? (Number.isInteger(fallbackStars) ? null : fallbackStars),
-              }
-            : row
-        )
-      );
-    } else {
-      setItems((prev) =>
-        prev.map((row) =>
-          row.id === item.id
-            ? {
-                ...row,
-                cawpile: { variant: request.variant, scores: request.scores, score: fallbackScore },
-                rating: Math.round(fallbackStars),
-                ratingExact: Number.isInteger(fallbackStars) ? null : fallbackStars,
-              }
-            : row
-        )
-      );
+    if (item.moduleId === 'books' && item.bookOrbitItem) {
+      const bookItem = item.bookOrbitItem;
+      const variant: CawpileVariant = variantId === 'nonfiction' ? 'nonfiction' : 'fiction';
+      if (connection) {
+        const res = await saveCawpileRating(connection, bookItem.id, bookItem.bookId, { variant, scores });
+        setBooks((prev) =>
+          prev.map((row) =>
+            row.id === bookItem.id
+              ? {
+                  ...row,
+                  cawpile: res.cawpile ?? { variant, scores, score },
+                  rating: res.rating ?? Math.round(stars),
+                  ratingExact: res.ratingExact ?? (Number.isInteger(stars) ? null : stars),
+                }
+              : row
+          )
+        );
+      } else {
+        setBooks((prev) =>
+          prev.map((row) =>
+            row.id === bookItem.id
+              ? {
+                  ...row,
+                  cawpile: { variant, scores, score },
+                  rating: Math.round(stars),
+                  ratingExact: Number.isInteger(stars) ? null : stars,
+                }
+              : row
+          )
+        );
+      }
+      clearDraftForItem(item);
+      return;
     }
-    clearDraft(item.id);
+
+    const modRating: ModuleRating = {
+      moduleId: item.moduleId,
+      variantId,
+      scores,
+      score,
+      stars,
+      ratedAt: new Date().toISOString(),
+    };
+
+    if (item.refractId && refractConnection && (item.moduleId === 'movies' || item.moduleId === 'games')) {
+      const value = refractValueForStars(stars);
+      await saveRefractRating(refractConnection, item.moduleId, item.refractId, value);
+      const nextBreakdowns = {
+        ...refractBreakdowns,
+        [breakdownKey(item.moduleId, item.refractId)]: modRating,
+      };
+      setRefractBreakdowns(nextBreakdowns);
+      saveRefractBreakdowns(nextBreakdowns);
+      setLocalModuleItems((prev) => ({
+        ...prev,
+        [item.moduleId]: (prev[item.moduleId] ?? []).map((row) =>
+          row.id === item.id ? { ...row, rating: modRating, existingStars: starsFromRefractValue(value) } : row
+        ),
+      }));
+      clearDraftForItem(item);
+      return;
+    }
+
+    setLocalModuleItems((prev) => {
+      const next = {
+        ...prev,
+        [item.moduleId]: (prev[item.moduleId] ?? []).map((row) =>
+          row.id === item.id ? { ...row, rating: modRating, existingStars: stars } : row
+        ),
+      };
+      saveLocalModuleItems(next);
+      return next;
+    });
+    clearDraftForItem(item);
   };
 
-  const handleRemoveCawpile = async (item: ReadingHistoryItem) => {
-    if (connection) {
-      await deleteCawpileRating(connection, item.id);
+  const handleRemoveRating = async (item: MediaItem) => {
+    if (item.moduleId === 'books' && item.bookOrbitItem) {
+      const bookItem = item.bookOrbitItem;
+      if (connection) await deleteCawpileRating(connection, bookItem.id);
+      setBooks((prev) => prev.map((row) => (row.id === bookItem.id ? { ...row, cawpile: null } : row)));
+      clearDraftForItem(item);
+      return;
     }
-    setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, cawpile: null } : row)));
-    clearDraft(item.id);
+
+    if (item.refractId && refractConnection && (item.moduleId === 'movies' || item.moduleId === 'games')) {
+      await deleteRefractRating(refractConnection, item.moduleId, item.refractId);
+      const key = breakdownKey(item.moduleId, item.refractId);
+      const nextBreakdowns = { ...refractBreakdowns };
+      delete nextBreakdowns[key];
+      setRefractBreakdowns(nextBreakdowns);
+      saveRefractBreakdowns(nextBreakdowns);
+      setLocalModuleItems((prev) => ({
+        ...prev,
+        [item.moduleId]: (prev[item.moduleId] ?? []).map((row) =>
+          row.id === item.id ? { ...row, rating: null, existingStars: null } : row
+        ),
+      }));
+      clearDraftForItem(item);
+      return;
+    }
+
+    setLocalModuleItems((prev) => {
+      const next = {
+        ...prev,
+        [item.moduleId]: (prev[item.moduleId] ?? []).map((row) =>
+          row.id === item.id ? { ...row, rating: null, existingStars: null } : row
+        ),
+      };
+      saveLocalModuleItems(next);
+      return next;
+    });
+    clearDraftForItem(item);
+  };
+
+  const handleAddLocalItem = (title: string, creator: string, detail: string, rateNow: boolean) => {
+    if (activeModuleId === 'books') return;
+    const mod = getModule(activeModuleId);
+    const pal = PALETTES[title.length % PALETTES.length];
+    const chips = detail
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    const newItem: MediaItem = {
+      id: `${activeModuleId}-${Date.now().toString(36)}`,
+      moduleId: activeModuleId,
+      title,
+      subtitle: creator || 'Added manually',
+      metadataChips: chips,
+      completedOn: new Date().toISOString().slice(0, 10),
+      mediaKind: activeModuleId === 'movies' ? 'movie' : 'game',
+      existingStars: null,
+      rating: null,
+      demoCoverStyle: {
+        spineHex: pal.spine,
+        baseHex: pal.base,
+        accentHex: pal.accent,
+        inkHex: pal.ink,
+        badgeText: mod.shortName,
+      },
+    };
+    setLocalModuleItems((prev) => {
+      const next = { ...prev, [activeModuleId]: [newItem, ...(prev[activeModuleId] ?? [])] };
+      saveLocalModuleItems(next);
+      return next;
+    });
+    setShowAddModal(false);
+    if (rateNow) setActiveRatingItem(newItem);
   };
 
   const establishConnection = async (base: Omit<ConnectionSettings, 'supportsCawpile' | 'serverVersion'>, okMessage: string) => {
@@ -220,18 +578,65 @@ export function App() {
     };
     setConnection(ready);
     saveConnection(ready);
-    setBanner(
-      ready.supportsCawpile
-        ? okMessage
-        : "Connected, though this server doesn't report cawpile-ratings yet."
-    );
+    setBanner(ready.supportsCawpile ? okMessage : "Connected, though this server doesn't report cawpile-ratings yet.");
     await loadLiveBooks(ready);
   };
 
-  const nextBookAfterCurrent =
-    items.find(
-      (row) => row.id !== activeRatingItem?.id && (Boolean(drafts[row.id]) || (!row.cawpile && effectiveStars(row) === null))
-    ) ?? null;
+  const handleConnectRefract = async (apiKey: string, useServerKey: boolean) => {
+    const auth: Pick<RefractConnectionSettings, 'authKind' | 'token'> = useServerKey
+      ? { authKind: 'serverKey', token: '' }
+      : { authKind: 'apiKey', token: apiKey.trim() };
+    const me = await fetchRefractMe(auth);
+    const conn: RefractConnectionSettings = {
+      ...auth,
+      username: me.username,
+      displayName: me.display_name,
+      scopes: me.credential?.scopes ?? [],
+    };
+    setRefractConnection(conn);
+    saveRefractConnection(conn);
+    const label = me.username ? `@${me.username}` : me.display_name || 'Refract';
+    setBanner(
+      conn.scopes.includes('ratings:write')
+        ? `Connected to Refract as ${label}.`
+        : 'Connected to Refract, though this key is missing ratings:write.'
+    );
+    await loadRefractLibraries(conn, refractBreakdowns);
+  };
+
+  const nextItemAfterCurrent = activeRatingItem
+    ? allItemsByModule[activeRatingItem.moduleId].find(
+        (row) =>
+          row.id !== activeRatingItem.id &&
+          (Boolean(mergedDrafts[draftKey(activeRatingItem.moduleId, row.id)]) || (!row.rating && row.existingStars === null))
+      ) ?? null
+    : null;
+
+  const statusLabel =
+    activeModuleId === 'books'
+      ? connection
+        ? 'BookOrbit Live'
+        : 'Demo Library'
+      : activeIsRefract
+        ? 'Refract Live'
+        : 'Local';
+  const statusIsLive = activeModuleId === 'books' ? Boolean(connection) : activeIsRefract;
+
+  const studioModule = activeRatingItem ? getModule(activeRatingItem.moduleId) : activeModule;
+  const studioSaveLabel =
+    studioModule.id === 'books'
+      ? connection
+        ? 'Save to BookOrbit'
+        : 'Save to Demo Library'
+      : activeRatingItem?.refractId && refractConnection
+        ? 'Save to Refract'
+        : `Save to ${studioModule.displayName} Library`;
+  const studioDestLabel =
+    studioModule.id === 'books'
+      ? 'BookOrbit'
+      : activeRatingItem?.refractId && refractConnection
+        ? 'Refract'
+        : 'Local';
 
   return (
     <div className="app-shell">
@@ -243,18 +648,18 @@ export function App() {
           </div>
           <nav className="top-tabs" aria-label="Primary navigation">
             <button type="button" className={`top-tab ${tab === 'toRate' ? 'active' : ''}`} onClick={() => setTab('toRate')}>
-              <BooksIcon size={17} /> To Rate
+              <ModuleIcon id={activeModuleId} size={17} /> To Rate
             </button>
             <button type="button" className={`top-tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
               <SealCheckIcon size={17} /> History
             </button>
             <button type="button" className={`top-tab ${tab === 'server' ? 'active' : ''}`} onClick={() => setTab('server')}>
-              <SlidersIcon size={17} /> Server
+              <SlidersIcon size={17} /> Settings
             </button>
           </nav>
           <button type="button" className="status-pill" onClick={() => setTab('server')}>
-            <span className={`status-dot ${connection ? 'live' : ''}`} />
-            {connection ? 'Live' : 'Demo'}
+            <span className={`status-dot ${statusIsLive ? 'live' : ''}`} />
+            {statusLabel}
           </button>
         </div>
       </header>
@@ -262,11 +667,18 @@ export function App() {
       <main className="main-container">
         {tab === 'toRate' && (
           <ToRateView
+            enabledModules={enabledModules}
+            activeModule={activeModule}
+            queueCounts={queueCounts}
             connection={connection}
-            isDemo={!connection}
-            items={items}
-            drafts={drafts}
-            errorMessage={errorMessage}
+            statusLabel={statusLabel}
+            isLive={statusIsLive}
+            items={activeItems}
+            drafts={mergedDrafts}
+            errorMessage={activeModuleId === 'books' ? errorMessage : activeIsRefract ? refractError : null}
+            canManualAdd={activeModule.supportsManualAdd && !activeIsRefract}
+            onSelectModule={handleSelectModule}
+            onOpenAdd={() => setShowAddModal(true)}
             onStartRating={setActiveRatingItem}
             onOpenServer={() => setTab('server')}
             onOpenHistory={() => setTab('history')}
@@ -274,16 +686,28 @@ export function App() {
         )}
 
         {tab === 'history' && (
-          <HistoryView connection={connection} items={items} onSelectBook={setDetailItem} />
+          <HistoryView
+            enabledModules={enabledModules}
+            activeModule={activeModule}
+            queueCounts={queueCounts}
+            connection={connection}
+            items={activeItems}
+            onSelectModule={handleSelectModule}
+            onSelectItem={setDetailItem}
+          />
         )}
 
         {tab === 'server' && (
           <ServerView
+            allModules={MODULES}
+            enabledModuleIds={enabledModuleIds}
+            moduleCounts={moduleCounts}
             serverConfig={serverConfig}
             connection={connection}
-            bookCount={items.length}
+            refractConnection={refractConnection}
             prefs={prefs}
             banner={banner}
+            onToggleModule={handleToggleModule}
             onConnectApiKey={(url, key) =>
               establishConnection({ serverUrl: url, authKind: 'apiKey', token: key.trim() }, 'Connected to BookOrbit.')
             }
@@ -302,16 +726,49 @@ export function App() {
               saveConnection(null);
               setErrorMessage(null);
               setBanner('Switched back to Demo Library.');
-              setItems(createDemoBooks());
+              setBooks(createDemoBooks());
             }}
             onResetDemo={() => {
-              const books = createDemoBooks();
+              const demo = createDemoBooks();
               const seed = createSeedDraft();
-              const nextDrafts = { ...drafts, [seed.attemptId]: seed };
-              setItems(books);
-              setDrafts(nextDrafts);
+              const nextDrafts = { ...bookDrafts, [seed.attemptId]: seed };
+              setBooks(demo);
+              setBookDrafts(nextDrafts);
               saveDrafts(nextDrafts);
               setBanner('Demo Library reset with fresh sample books.');
+            }}
+            onConnectRefract={handleConnectRefract}
+            onRefreshRefract={async () => {
+              if (refractConnection) await loadRefractLibraries(refractConnection, refractBreakdowns);
+            }}
+            onDisconnectRefract={() => {
+              setRefractConnection(null);
+              saveRefractConnection(null);
+              setRefractError(null);
+              const savedLocal = loadLocalModuleItems();
+              setLocalModuleItems(savedLocal);
+              ensureLocalModuleSeeded('movies');
+              ensureLocalModuleSeeded('games');
+              setBanner('Disconnected from Refract. Movies and Games are using local libraries.');
+            }}
+            onResetLocalModule={(id) => {
+              const mod = getModule(id);
+              const fresh = mod.sampleItems();
+              setLocalModuleItems((prev) => {
+                const next = { ...prev, [id]: fresh };
+                saveLocalModuleItems(next);
+                return next;
+              });
+              const seed = mod.initialSeedDraft();
+              if (seed) {
+                setModuleDrafts((prev) => {
+                  const filtered = Object.fromEntries(Object.entries(prev).filter(([, v]) => v.moduleId !== id));
+                  const next = { ...filtered, [seed.key]: seed };
+                  saveModuleDrafts(next);
+                  return next;
+                });
+              }
+              setBanner(`${mod.displayName} reset with sample ${mod.itemNounPlural}.`);
             }}
             onUpdatePrefs={setPrefs}
           />
@@ -320,7 +777,7 @@ export function App() {
 
       <nav className="bottom-nav" aria-label="Primary navigation">
         <button type="button" className={`nav-item ${tab === 'toRate' ? 'active' : ''}`} onClick={() => setTab('toRate')}>
-          <BooksIcon size={22} />
+          <ModuleIcon id={activeModuleId} size={22} />
           <span>To Rate</span>
         </button>
         <button type="button" className={`nav-item ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
@@ -329,17 +786,23 @@ export function App() {
         </button>
         <button type="button" className={`nav-item ${tab === 'server' ? 'active' : ''}`} onClick={() => setTab('server')}>
           <SlidersIcon size={22} />
-          <span>Server</span>
+          <span>Settings</span>
         </button>
       </nav>
 
+      {showAddModal && (
+        <AddItemModal moduleDef={activeModule} onClose={() => setShowAddModal(false)} onAdd={handleAddLocalItem} />
+      )}
+
       {detailItem && (
         <BookDetailModal
-          item={items.find((i) => i.id === detailItem.id) ?? detailItem}
+          item={allItemsByModule[detailItem.moduleId].find((i) => i.id === detailItem.id) ?? detailItem}
+          moduleDef={getModule(detailItem.moduleId)}
           connection={connection}
+          isRefractLive={Boolean(refractConnection && detailItem.refractId)}
           onClose={() => setDetailItem(null)}
-          onRerate={(book) => setActiveRatingItem(book)}
-          onRemoveCawpile={handleRemoveCawpile}
+          onRerate={(entry) => setActiveRatingItem(entry)}
+          onRemoveRating={handleRemoveRating}
         />
       )}
 
@@ -347,12 +810,14 @@ export function App() {
         <RatingStudio
           key={activeRatingItem.id}
           item={activeRatingItem}
+          moduleDef={studioModule}
           connection={connection}
-          isDemo={!connection}
-          initialDraft={drafts[activeRatingItem.id]}
+          saveLabel={studioSaveLabel}
+          destinationLabel={studioDestLabel}
+          initialDraft={mergedDrafts[draftKey(activeRatingItem.moduleId, activeRatingItem.id)]}
           hapticsEnabled={prefs.hapticsEnabled}
           showVibeHelperByDefault={prefs.showVibeHelperByDefault}
-          nextBookAfterCurrent={nextBookAfterCurrent}
+          nextItemAfterCurrent={nextItemAfterCurrent}
           onSaveDraft={handleSaveDraft}
           onCommitRating={handleCommitRating}
           onClose={() => setActiveRatingItem(null)}

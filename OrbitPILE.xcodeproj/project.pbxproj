@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		000E662A33905A71E2A75548 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B73640D864558E8D4D78AD97 /* Assets.xcassets */; };
 		0C9073CF46A579C60B0A4685 /* ToRateQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3997E2E42B39D24DEC078436 /* ToRateQueueView.swift */; };
+		10B8427A2E483D09BBEC9713 /* RefractClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E4EDB36680B2A6BC4AD4A63 /* RefractClientTests.swift */; };
 		12EA804C3947C42F8052563C /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECD529C7110E39BEC274A02A /* KeychainStore.swift */; };
 		15D4218292EE4ABD226B355E /* BookCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E20D9ECA72B7558C431BD0 /* BookCoverView.swift */; };
 		15DBC44992DDD672083C668D /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C059E68CE2039679EEAF139 /* RootTabView.swift */; };
@@ -37,6 +38,7 @@
 		A742E1D040A98919ED715CCE /* CawpileEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCEA7DC0B2663E95DD155348 /* CawpileEngineTests.swift */; };
 		B50428E69A60942CFCEC6781 /* BookOrbitModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 965340B7EDAD79A7C343AE51 /* BookOrbitModels.swift */; };
 		B734BDDB9F61CC22535FEF4F /* HistoryLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CD47248502F716221661D56 /* HistoryLibraryView.swift */; };
+		B7C3A78D3CE481C9E902D81B /* RefractClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75882CBDB768C738EF2117F /* RefractClient.swift */; };
 		C3D2954EB63E742088BAF935 /* DemoBookRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE2A9476A5E22A02579BE713 /* DemoBookRepository.swift */; };
 		C6CD6025669A09D175AF3ED6 /* CawpileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C49BE893A2B4392E8AB526D /* CawpileModels.swift */; };
 		CEA93290B3E39549DE1FBDC5 /* BooksModulePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 711D3859AF8E8AF89358EF7E /* BooksModulePlugin.swift */; };
@@ -62,6 +64,7 @@
 		131CB9617A3259ED935C9DA4 /* StarRatingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StarRatingView.swift; sourceTree = "<group>"; };
 		16192F73BEA429A8B5880AAC /* CawpileGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CawpileGuide.swift; sourceTree = "<group>"; };
 		1D1F2CF590BAB764C4FA4EFB /* BookRatingDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookRatingDetailSheet.swift; sourceTree = "<group>"; };
+		1E4EDB36680B2A6BC4AD4A63 /* RefractClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefractClientTests.swift; sourceTree = "<group>"; };
 		1F08228A5E56606A20A3E7EC /* ModuleFrameworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleFrameworkTests.swift; sourceTree = "<group>"; };
 		2A32C683D5B4CFB1E15BFC00 /* HapticEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticEngine.swift; sourceTree = "<group>"; };
 		30FAF13B1B5C7DE96B23E009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -87,6 +90,7 @@
 		DC28ABC8CD9AE557DAC3723D /* OrbitPILE.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OrbitPILE.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE2A9476A5E22A02579BE713 /* DemoBookRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoBookRepository.swift; sourceTree = "<group>"; };
 		DFDD044B9326C529E01A69E4 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		E75882CBDB768C738EF2117F /* RefractClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefractClient.swift; sourceTree = "<group>"; };
 		ECD529C7110E39BEC274A02A /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		ECF9CFB2096D1F5734A4CA30 /* RatingModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RatingModule.swift; sourceTree = "<group>"; };
 		F2742425951D4BE9CE39D20D /* AddMediaItemSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddMediaItemSheet.swift; sourceTree = "<group>"; };
@@ -117,6 +121,7 @@
 				DE2A9476A5E22A02579BE713 /* DemoBookRepository.swift */,
 				B717BF7E48EAFA205F32447A /* DraftStore.swift */,
 				ECD529C7110E39BEC274A02A /* KeychainStore.swift */,
+				E75882CBDB768C738EF2117F /* RefractClient.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -175,6 +180,7 @@
 				BCEA7DC0B2663E95DD155348 /* CawpileEngineTests.swift */,
 				FE011AC3DE78532AA4CA9812 /* DraftStoreTests.swift */,
 				1F08228A5E56606A20A3E7EC /* ModuleFrameworkTests.swift */,
+				1E4EDB36680B2A6BC4AD4A63 /* RefractClientTests.swift */,
 			);
 			path = OrbitPILETests;
 			sourceTree = "<group>";
@@ -350,6 +356,7 @@
 				2E80E8FEA2C7479774D95F1F /* RatingModule.swift in Sources */,
 				842C0CB7677BA5E6CA46BB1F /* RatingRevealView.swift in Sources */,
 				FA7AE2849764A77EE6AD2AFF /* RatingStudioView.swift in Sources */,
+				B7C3A78D3CE481C9E902D81B /* RefractClient.swift in Sources */,
 				15DBC44992DDD672083C668D /* RootTabView.swift in Sources */,
 				275EEF5F9713BF5126B0CEE5 /* ServerSettingsView.swift in Sources */,
 				3F3EF5F1297885A94834E0C2 /* StarRatingView.swift in Sources */,
@@ -367,6 +374,7 @@
 				A742E1D040A98919ED715CCE /* CawpileEngineTests.swift in Sources */,
 				2FCA8861A8ACE8D479BAC29A /* DraftStoreTests.swift in Sources */,
 				A04072B2F1F2ED14E2C81DA4 /* ModuleFrameworkTests.swift in Sources */,
+				10B8427A2E483D09BBEC9713 /* RefractClientTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -387,7 +395,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = OrbitPILE/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -408,7 +416,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = OrbitPILE/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

@@ -83,3 +83,83 @@ test('proxy enforces allowlist, forwards API key, and injects server-side BOOKOR
     await close(mockBookOrbit);
   }
 });
+
+test('Refract proxy enforces allowlist, forwards bearer token or injects server-side REFRACT_API_KEY without leaking it', async () => {
+  const seen = [];
+  const mockRefract = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      seen.push({
+        method: req.method,
+        url: req.url,
+        auth: req.headers['authorization'],
+        body: raw ? JSON.parse(raw) : null,
+      });
+      if (req.method === 'GET' && req.url === '/v1/me') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'mem-1', username: 'dukko', display_name: 'Duccio', credential: { scopes: ['profile:read', 'ratings:write'] } }));
+        return;
+      }
+      if (req.method === 'DELETE' && req.url === '/v1/ratings/games/gam-1') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.method === 'PUT' && req.url === '/v1/ratings/movies/mov-1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ value: JSON.parse(raw).value }));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ title: 'Not found', status: 404 }));
+    });
+  });
+
+  const refractBaseUrl = await listen(mockRefract);
+  const proxy = createServer({
+    refractBaseUrl,
+    refractApiKey: 'rfk_super_secret_test',
+    version: '1.0.0',
+  });
+  const proxyUrl = await listen(proxy);
+
+  try {
+    const configText = await (await fetch(`${proxyUrl}/api/config`)).text();
+    assert.equal(configText.includes('rfk_super_secret_test'), false, 'secret Refract key must never leak in /api/config');
+    const config = JSON.parse(configText);
+    assert.equal(config.serverHasRefractKey, true);
+
+    const blocked = await fetch(`${proxyUrl}/api/refract/lists`);
+    assert.equal(blocked.status, 403);
+
+    const meRes = await fetch(`${proxyUrl}/api/refract/me`);
+    assert.equal(meRes.status, 200);
+    const me = await meRes.json();
+    assert.equal(me.username, 'dukko');
+    assert.equal(seen[0].auth, 'Bearer rfk_super_secret_test');
+
+    const putRes = await fetch(`${proxyUrl}/api/refract/ratings/movies/mov-1`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer rfk_client_token',
+      },
+      body: JSON.stringify({ value: 8 }),
+    });
+    assert.equal(putRes.status, 200);
+    assert.equal(seen[1].url, '/v1/ratings/movies/mov-1');
+    assert.equal(seen[1].auth, 'Bearer rfk_client_token');
+    assert.deepEqual(seen[1].body, { value: 8 });
+
+    const delRes = await fetch(`${proxyUrl}/api/refract/ratings/games/gam-1`, {
+      method: 'DELETE',
+    });
+    assert.equal(delRes.status, 204);
+    assert.equal(seen[2].url, '/v1/ratings/games/gam-1');
+    assert.equal(seen[2].auth, 'Bearer rfk_super_secret_test');
+  } finally {
+    await close(proxy);
+    await close(mockRefract);
+  }
+});

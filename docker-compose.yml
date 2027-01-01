@@ -12,5 +12,7 @@ services:
       # BOOKORBIT_API_KEY: bo_your_read_write_api_key
       # Optional: allow users to enter a different BookOrbit URL even when BOOKORBIT_URL is set.
       # ALLOW_CUSTOM_SERVER: "true"
+      # Optional: inject a Refract personal key (rfk_...) server-side for Movies & Video Games sync.
+      # REFRACT_API_KEY: rfk_your_personal_key
       TZ: UTC
     restart: unless-stopped

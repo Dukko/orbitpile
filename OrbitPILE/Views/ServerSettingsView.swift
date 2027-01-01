@@ -18,6 +18,14 @@ struct ServerSettingsView: View {
     @State private var passwordText = ""
     @State private var isConnecting = false
     @State private var errorMessage: String?
+    @State private var refractApiKeyText = ""
+    @State private var isConnectingRefract = false
+    @State private var refractFormError: String?
+
+    private var showsRefractSection: Bool {
+        appState.isModuleEnabled(MoviesModulePlugin.moduleID)
+            || appState.isModuleEnabled(VideoGamesModulePlugin.moduleID)
+    }
 
     var body: some View {
         NavigationStack {
@@ -128,19 +136,37 @@ struct ServerSettingsView: View {
                     }
                 }
 
+                if showsRefractSection {
+                    refractSection
+                }
+
                 ForEach(appState.enabledModules.filter { $0.id != BooksModulePlugin.moduleID }, id: \.id) { plugin in
                     Section {
-                        LabeledContent("Mode", value: "Local Library")
-                        LabeledContent("\(plugin.itemNounPlural.capitalized) saved", value: "\(appState.items(for: plugin.id).count)")
-                        Button("Reset Sample \(plugin.displayName)") {
-                            appState.resetLocalModule(plugin.id)
+                        let isLive = appState.isRefractModule(plugin.id)
+                        LabeledContent("Mode", value: isLive ? "Refract Live" : "Local Library")
+                        LabeledContent(
+                            "\(plugin.itemNounPlural.capitalized) loaded",
+                            value: "\(appState.items(for: plugin.id).count)"
+                        )
+                        if isLive {
+                            Button("Refresh from Refract") {
+                                Task { await appState.loadRefractModules() }
+                            }
+                            .foregroundStyle(ZineTheme.cobalt)
+                        } else {
+                            Button("Reset Sample \(plugin.displayName)") {
+                                appState.resetLocalModule(plugin.id)
+                            }
+                            .foregroundStyle(ZineTheme.cobalt)
                         }
-                        .foregroundStyle(ZineTheme.cobalt)
                     } header: {
                         Text("\(plugin.displayName) Library")
                     } footer: {
-                        if !plugin.plannedServiceNames.isEmpty {
-                            Text("Stored locally for now. Planned connectors: \(plugin.plannedServiceNames.joined(separator: ", ")).")
+                        if appState.isRefractModule(plugin.id) {
+                            Text("Ratings sync to Refract as 1 to 10 (half stars). The 7-letter CAWPILE breakdown is saved locally on this device.")
+                        } else if !plugin.plannedServiceNames.isEmpty {
+                            let futureNames = plugin.plannedServiceNames.filter { $0 != "Refract" }
+                            Text("Stored locally for now. Connect Refract above for live sync, or watch for future connectors: \(futureNames.joined(separator: ", ")).")
                         }
                     }
                 }
@@ -226,6 +252,75 @@ struct ServerSettingsView: View {
             return !apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .login:
             return !usernameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !passwordText.isEmpty
+        }
+    }
+
+    private var refractSection: some View {
+        Section {
+            if let info = appState.refractConnection {
+                LabeledContent("Mode", value: "Refract Live")
+                LabeledContent("Account", value: info.accountLabel)
+                HStack {
+                    Text("Ratings Write")
+                    Spacer()
+                    Label(
+                        info.canWriteRatings ? "Ready" : "Missing ratings:write",
+                        systemImage: info.canWriteRatings ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(info.canWriteRatings ? ZineTheme.teal : ZineTheme.coral)
+                }
+                Button("Refresh Movies & Games") {
+                    Task { await appState.loadRefractModules() }
+                }
+                .foregroundStyle(ZineTheme.cobalt)
+                Button("Disconnect & Use Local Library", role: .destructive) {
+                    appState.disconnectRefract()
+                }
+            } else {
+                SecureField("Refract Personal Key (rfk_...)", text: $refractApiKeyText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                if let refractFormError {
+                    Text(refractFormError)
+                        .font(.footnote)
+                        .foregroundStyle(ZineTheme.coral)
+                }
+
+                Button {
+                    Task { await connectRefract() }
+                } label: {
+                    HStack {
+                        if isConnectingRefract {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "link")
+                        }
+                        Text("Test & Connect Refract")
+                            .fontWeight(.bold)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(isConnectingRefract || refractApiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } header: {
+            Text("Connect to Refract (Movies & Games)")
+        } footer: {
+            Text("Create a personal key in Refract under Integrations -> Access and connected apps with library:read, history:read, ratings:read, and ratings:write. Stored in iOS Keychain.")
+        }
+    }
+
+    private func connectRefract() async {
+        isConnectingRefract = true
+        refractFormError = nil
+        defer { isConnectingRefract = false }
+
+        do {
+            try await appState.connectRefract(apiKey: refractApiKeyText)
+            refractApiKeyText = ""
+        } catch {
+            refractFormError = error.localizedDescription
         }
     }
 

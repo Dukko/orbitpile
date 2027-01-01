@@ -32,6 +32,17 @@ const ALLOWED_ROUTES = [
   { methods: ['GET'], pattern: /^books\/\d+\/cover$/ },
 ];
 
+const REFRACT_ALLOWED_ROUTES = [
+  { methods: ['GET'], pattern: /^me$/ },
+  { methods: ['GET'], pattern: /^library$/ },
+  { methods: ['GET'], pattern: /^history\/movies$/ },
+  { methods: ['GET'], pattern: /^ratings$/ },
+  { methods: ['GET'], pattern: /^games\/library$/ },
+  { methods: ['GET'], pattern: /^ratings\/games$/ },
+  { methods: ['PUT', 'DELETE'], pattern: /^ratings\/movies\/[A-Za-z0-9_-]+$/ },
+  { methods: ['PUT', 'DELETE'], pattern: /^ratings\/games\/[A-Za-z0-9_-]+$/ },
+];
+
 export function normalizeBaseUrl(raw) {
   if (!raw || typeof raw !== 'string') return null;
   let trimmed = raw.trim();
@@ -101,15 +112,17 @@ function readRequestBody(req, limitBytes = 256 * 1024) {
   });
 }
 
-function isRouteAllowed(method, subpath) {
+function matchesRoutes(routes, method, subpath) {
   const upper = method.toUpperCase();
-  return ALLOWED_ROUTES.some((rule) => rule.methods.includes(upper) && rule.pattern.test(subpath));
+  return routes.some((rule) => rule.methods.includes(upper) && rule.pattern.test(subpath));
 }
 
 export function createServer(options = {}) {
   const distDir = options.distDir ?? path.join(__dirname, 'dist');
   const defaultServerUrl = normalizeBaseUrl(options.bookorbitUrl ?? process.env.BOOKORBIT_URL ?? '');
   const serverApiKey = (options.bookorbitApiKey ?? process.env.BOOKORBIT_API_KEY ?? '').trim();
+  const refractBaseUrl = normalizeBaseUrl(options.refractBaseUrl ?? 'https://getrefract.app') ?? 'https://getrefract.app';
+  const serverRefractKey = (options.refractApiKey ?? process.env.REFRACT_API_KEY ?? '').trim();
   const rawAllowCustom = options.allowCustomServer ?? process.env.ALLOW_CUSTOM_SERVER;
   const allowCustomServer =
     rawAllowCustom === undefined || rawAllowCustom === ''
@@ -133,14 +146,78 @@ export function createServer(options = {}) {
           defaultServerUrl,
           allowCustomServer,
           serverHasApiKey: Boolean(serverApiKey),
+          serverHasRefractKey: Boolean(serverRefractKey),
           version,
         });
         return;
       }
 
+      if (pathname.startsWith('/api/refract/')) {
+        const subpath = pathname.slice('/api/refract/'.length);
+        if (!matchesRoutes(REFRACT_ALLOWED_ROUTES, method, subpath)) {
+          sendJson(res, 403, {
+            title: 'Blocked endpoint',
+            status: 403,
+            code: 'ORBITPILE_REFRACT_ROUTE_BLOCKED',
+            detail: 'This Refract endpoint is not allowed by the OrbitPILE proxy.',
+          });
+          return;
+        }
+
+        const upstreamUrl = new URL(`${refractBaseUrl}/v1/${subpath}`);
+        upstreamUrl.search = reqUrl.search;
+
+        const upstreamHeaders = {
+          accept: 'application/json',
+        };
+        if (req.headers['content-type']) {
+          upstreamHeaders['content-type'] = String(req.headers['content-type']);
+        }
+
+        const clientAuth = req.headers['authorization'];
+        if (typeof clientAuth === 'string' && clientAuth.trim()) {
+          upstreamHeaders['authorization'] = clientAuth.trim();
+        } else if (serverRefractKey) {
+          upstreamHeaders['authorization'] = `Bearer ${serverRefractKey}`;
+        }
+
+        let body;
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'DELETE') {
+          const raw = await readRequestBody(req);
+          if (raw.length > 0) body = raw;
+        }
+
+        let upstreamResponse;
+        try {
+          upstreamResponse = await fetch(upstreamUrl, {
+            method,
+            headers: upstreamHeaders,
+            body,
+          });
+        } catch (err) {
+          sendJson(res, 502, {
+            title: 'Upstream unreachable',
+            status: 502,
+            code: 'ORBITPILE_REFRACT_UNREACHABLE',
+            detail: err instanceof Error ? err.message : 'Unable to reach Refract API.',
+          });
+          return;
+        }
+
+        const responseHeaders = {
+          'Cache-Control': 'no-store',
+        };
+        const contentType = upstreamResponse.headers.get('content-type');
+        if (contentType) responseHeaders['Content-Type'] = contentType;
+        const arrayBuffer = await upstreamResponse.arrayBuffer();
+        res.writeHead(upstreamResponse.status, responseHeaders);
+        res.end(Buffer.from(arrayBuffer));
+        return;
+      }
+
       if (pathname.startsWith('/api/bookorbit/')) {
         const subpath = pathname.slice('/api/bookorbit/'.length);
-        if (!isRouteAllowed(method, subpath)) {
+        if (!matchesRoutes(ALLOWED_ROUTES, method, subpath)) {
           sendJson(res, 403, {
             message: 'This BookOrbit endpoint is not allowed by the OrbitPILE proxy.',
             errorCode: 'ORBITPILE_ROUTE_BLOCKED',
@@ -247,7 +324,6 @@ export function createServer(options = {}) {
       }
 
       if (!fs.existsSync(filePath)) {
-        // Only SPA-fallback extensionless routes
         if (path.extname(decodedPath)) {
           res.writeHead(404);
           res.end('Not found');

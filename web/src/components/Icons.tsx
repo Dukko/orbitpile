@@ -25,6 +25,28 @@ export const BooksIcon: React.FC<IconProps> = ({ size = 22, className }) => (
   </svg>
 );
 
+export const FilmIcon: React.FC<IconProps> = ({ size = 22, className }) => (
+  <svg {...base(size)} className={className}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M7 4v16M17 4v16M3 9h4M17 9h4M3 15h4M17 15h4" />
+  </svg>
+);
+
+export const GamepadIcon: React.FC<IconProps> = ({ size = 22, className }) => (
+  <svg {...base(size)} className={className}>
+    <path d="M6 12h4M8 10v4" />
+    <circle cx="15" cy="13" r="0.9" fill="currentColor" stroke="none" />
+    <circle cx="17.5" cy="11" r="0.9" fill="currentColor" stroke="none" />
+    <path d="M7 7h10a4.5 4.5 0 0 1 4.4 5.4l-.8 3.6a2.6 2.6 0 0 1-4.5 1.1L14.5 15h-5l-1.6 2.1a2.6 2.6 0 0 1-4.5-1.1l-.8-3.6A4.5 4.5 0 0 1 7 7Z" />
+  </svg>
+);
+
+export const PlusIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...base(size)} className={className}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+
 export const SealCheckIcon: React.FC<IconProps> = ({ size = 22, className }) => (
   <svg {...base(size)} className={className}>
     <path d="M12 2.5 14.7 5l3.6-.3.9 3.5L22 10.5l-1.8 3.2.5 3.6-3.4 1.2L15.6 21 12 20l-3.6 1-1.7-2.5-3.4-1.2.5-3.6L2 10.5l2.8-2.3.9-3.5 3.6.3Z" />

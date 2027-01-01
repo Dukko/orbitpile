@@ -72,6 +72,7 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
     var rating: ModuleRating?
     var demoCoverStyle: DemoCoverStyle?
     var bookOrbitItem: ReadingHistoryItem?
+    var refractID: String?
 
     init(
         id: String,
@@ -85,7 +86,8 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
         existingStars: Double? = nil,
         rating: ModuleRating? = nil,
         demoCoverStyle: DemoCoverStyle? = nil,
-        bookOrbitItem: ReadingHistoryItem? = nil
+        bookOrbitItem: ReadingHistoryItem? = nil,
+        refractID: String? = nil
     ) {
         self.id = id
         self.moduleID = moduleID
@@ -99,6 +101,7 @@ struct MediaItem: Identifiable, Codable, Equatable, Sendable {
         self.rating = rating
         self.demoCoverStyle = demoCoverStyle
         self.bookOrbitItem = bookOrbitItem
+        self.refractID = refractID
     }
 
     var displayTitle: String {
@@ -203,6 +206,15 @@ enum RatingEngine {
 
     static func formattedStars(_ stars: Double) -> String {
         CawpileEngine.formattedStars(stars)
+    }
+
+    /// Refract stores ratings as integer 1...10 representing half stars (7 = 3.5 stars).
+    static func refractValue(forStars stars: Double) -> Int {
+        min(max(Int((stars * 2.0).rounded()), 1), 10)
+    }
+
+    static func stars(fromRefractValue value: Int) -> Double {
+        Double(min(max(value, 1), 10)) / 2.0
     }
 }
 

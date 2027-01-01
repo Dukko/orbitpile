@@ -1,5 +1,7 @@
 import type { ConnectionSettings } from './api';
 import type { CawpileDraft } from './demoBooks';
+import type { MediaItem, ModuleDraft, ModuleRating, RatingModuleId } from './modules';
+import type { RefractConnectionSettings } from './refractApi';
 
 export type ThemePref = 'auto' | 'light' | 'dark';
 
@@ -14,7 +16,16 @@ const KEYS = {
   connection: 'orbitpile.connection.v1',
   prefs: 'orbitpile.prefs.v1',
   seededDemo: 'orbitpile.seededDemo.v1',
+  enabledModules: 'orbitpile.enabledModules.v1',
+  activeModule: 'orbitpile.activeModule.v1',
+  moduleItems: 'orbitpile.moduleItems.v1',
+  moduleDrafts: 'orbitpile.moduleDrafts.v1',
+  seededModules: 'orbitpile.seededModules.v1',
+  refractConn: 'orbitpile.refractConn.v1',
+  refractBreakdowns: 'orbitpile.refractBreakdowns.v1',
 };
+
+const VALID_MODULES: RatingModuleId[] = ['books', 'movies', 'games'];
 
 export function loadDrafts(): Record<number, CawpileDraft> {
   try {
@@ -52,11 +63,137 @@ export function loadConnection(): ConnectionSettings | null {
 
 export function saveConnection(conn: ConnectionSettings | null): void {
   try {
-    if (!conn) {
-      localStorage.removeItem(KEYS.connection);
-    } else {
-      localStorage.setItem(KEYS.connection, JSON.stringify(conn));
-    }
+    if (!conn) localStorage.removeItem(KEYS.connection);
+    else localStorage.setItem(KEYS.connection, JSON.stringify(conn));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadEnabledModules(): RatingModuleId[] {
+  try {
+    const raw = localStorage.getItem(KEYS.enabledModules);
+    if (!raw) return ['books'];
+    const parsed = JSON.parse(raw) as string[];
+    const filtered = VALID_MODULES.filter((id) => parsed.includes(id));
+    return filtered.length > 0 ? filtered : ['books'];
+  } catch {
+    return ['books'];
+  }
+}
+
+export function saveEnabledModules(ids: RatingModuleId[]): void {
+  try {
+    localStorage.setItem(KEYS.enabledModules, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActiveModule(enabled: RatingModuleId[]): RatingModuleId {
+  try {
+    const raw = localStorage.getItem(KEYS.activeModule) as RatingModuleId | null;
+    if (raw && enabled.includes(raw)) return raw;
+  } catch {
+    // ignore
+  }
+  return enabled[0] ?? 'books';
+}
+
+export function saveActiveModule(id: RatingModuleId): void {
+  try {
+    localStorage.setItem(KEYS.activeModule, id);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLocalModuleItems(): Partial<Record<RatingModuleId, MediaItem[]>> {
+  try {
+    const raw = localStorage.getItem(KEYS.moduleItems);
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<Record<RatingModuleId, MediaItem[]>>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalModuleItems(items: Partial<Record<RatingModuleId, MediaItem[]>>): void {
+  try {
+    localStorage.setItem(KEYS.moduleItems, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadModuleDrafts(): Record<string, ModuleDraft> {
+  try {
+    const raw = localStorage.getItem(KEYS.moduleDrafts);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, ModuleDraft>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveModuleDrafts(drafts: Record<string, ModuleDraft>): void {
+  try {
+    localStorage.setItem(KEYS.moduleDrafts, JSON.stringify(drafts));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSeededModules(): string[] {
+  try {
+    const raw = localStorage.getItem(KEYS.seededModules);
+    if (!raw) return [];
+    return JSON.parse(raw) as string[];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSeededModules(ids: string[]): void {
+  try {
+    localStorage.setItem(KEYS.seededModules, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRefractConnection(): RefractConnectionSettings | null {
+  try {
+    const raw = localStorage.getItem(KEYS.refractConn);
+    if (!raw) return null;
+    return JSON.parse(raw) as RefractConnectionSettings;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRefractConnection(conn: RefractConnectionSettings | null): void {
+  try {
+    if (!conn) localStorage.removeItem(KEYS.refractConn);
+    else localStorage.setItem(KEYS.refractConn, JSON.stringify(conn));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRefractBreakdowns(): Record<string, ModuleRating> {
+  try {
+    const raw = localStorage.getItem(KEYS.refractBreakdowns);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, ModuleRating>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRefractBreakdowns(data: Record<string, ModuleRating>): void {
+  try {
+    localStorage.setItem(KEYS.refractBreakdowns, JSON.stringify(data));
   } catch {
     // ignore
   }

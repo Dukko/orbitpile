@@ -158,7 +158,8 @@ struct RootTabView: View {
 
     private var sidebarStatusFooter: some View {
         let isBooks = appState.activeModuleID == BooksModulePlugin.moduleID
-        let label = isBooks ? appState.connectionMode.badgeLabel : "Local Library"
+        let isRefract = appState.isRefractModule(appState.activeModuleID)
+        let label = isBooks ? appState.connectionMode.badgeLabel : (isRefract ? "Refract Live" : "Local Library")
         let dotColor = (isBooks && appState.connectionMode.isDemo) ? ZineTheme.cobalt : ZineTheme.teal
 
         return Button {

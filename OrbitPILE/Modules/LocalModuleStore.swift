@@ -126,3 +126,61 @@ final class ModuleDraftStore: @unchecked Sendable {
         try? data.write(to: fileURL, options: [.atomic])
     }
 }
+
+final class LocalBreakdownStore: @unchecked Sendable {
+    private let fileURL: URL
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+    private let lock = NSLock()
+
+    init(directoryURL: URL? = nil, filename: String = "orbitpile-refract-breakdowns.json") {
+        let baseDirectory = LocalModuleStore.resolveDirectory(directoryURL)
+        try? FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        self.fileURL = baseDirectory.appendingPathComponent(filename)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        self.encoder = encoder
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self.decoder = decoder
+    }
+
+    static func key(moduleID: String, refractID: String) -> String {
+        "\(moduleID)::\(refractID)"
+    }
+
+    func loadAll() -> [String: ModuleRating] {
+        lock.lock()
+        defer { lock.unlock() }
+        return readAllLocked()
+    }
+
+    func save(_ rating: ModuleRating, moduleID: String, refractID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var all = readAllLocked()
+        all[Self.key(moduleID: moduleID, refractID: refractID)] = rating
+        writeAllLocked(all)
+    }
+
+    func remove(moduleID: String, refractID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var all = readAllLocked()
+        guard all.removeValue(forKey: Self.key(moduleID: moduleID, refractID: refractID)) != nil else { return }
+        writeAllLocked(all)
+    }
+
+    private func readAllLocked() -> [String: ModuleRating] {
+        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
+        return (try? decoder.decode([String: ModuleRating].self, from: data)) ?? [:]
+    }
+
+    private func writeAllLocked(_ all: [String: ModuleRating]) {
+        guard let data = try? encoder.encode(all) else { return }
+        try? data.write(to: fileURL, options: [.atomic])
+    }
+}

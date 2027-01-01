@@ -168,6 +168,8 @@ struct MediaRatingDetailContent: View {
         } message: {
             if module.id == BooksModulePlugin.moduleID {
                 Text("BookOrbit keeps the existing star rating when you remove the 7-letter breakdown.")
+            } else if currentItem.refractID != nil && appState.isRefractConnected {
+                Text("This removes your rating from Refract and clears the local 7-letter breakdown.")
             } else {
                 Text("This clears the saved breakdown and moves the \(module.itemNounSingular) back to Unrated.")
             }

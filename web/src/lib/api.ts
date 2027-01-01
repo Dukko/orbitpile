@@ -5,6 +5,7 @@ export interface ServerConfig {
   defaultServerUrl: string | null;
   allowCustomServer: boolean;
   serverHasApiKey: boolean;
+  serverHasRefractKey?: boolean;
   version: string;
 }
 
@@ -53,6 +54,7 @@ export async function fetchServerConfig(): Promise<ServerConfig> {
       defaultServerUrl: null,
       allowCustomServer: true,
       serverHasApiKey: false,
+      serverHasRefractKey: false,
       version: '1.0.0',
     };
   }

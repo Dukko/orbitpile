@@ -37,6 +37,8 @@ struct ToRateQueueView: View {
 
                     if isBooks, let error = appState.errorMessage {
                         errorBanner(error)
+                    } else if appState.isRefractModule(activeModule.id), let error = appState.refractErrorMessage {
+                        errorBanner(error)
                     }
 
                     if let featured = appState.activeFeaturedNextItem {
@@ -70,10 +72,10 @@ struct ToRateQueueView: View {
             .navigationTitle("To Rate")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                if activeModule.supportsManualAdd || !isRegular {
+                if (activeModule.supportsManualAdd && !appState.isRefractModule(activeModule.id)) || !isRegular {
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: 8) {
-                            if activeModule.supportsManualAdd {
+                            if activeModule.supportsManualAdd && !appState.isRefractModule(activeModule.id) {
                                 Button {
                                     showAddSheet = true
                                 } label: {
@@ -136,6 +138,9 @@ struct ToRateQueueView: View {
     private var statusBadgeLabel: String {
         if isBooks {
             return appState.connectionMode.badgeLabel
+        }
+        if appState.isRefractModule(activeModule.id) {
+            return "Refract Live"
         }
         return "Local"
     }

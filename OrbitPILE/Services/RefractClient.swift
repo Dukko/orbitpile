@@ -1,0 +1,648 @@
+import Foundation
+
+struct RefractConnectionInfo: Codable, Equatable, Sendable {
+    let baseURLString: String
+    let username: String?
+    let displayName: String?
+    let scopes: [String]
+
+    var canReadLibrary: Bool {
+        scopes.contains("library:read")
+    }
+
+    var canReadRatings: Bool {
+        scopes.contains("ratings:read")
+    }
+
+    var canWriteRatings: Bool {
+        scopes.contains("ratings:write")
+    }
+
+    var accountLabel: String {
+        if let username, !username.isEmpty {
+            return "@\(username)"
+        }
+        if let displayName, !displayName.isEmpty {
+            return displayName
+        }
+        return "Refract Account"
+    }
+}
+
+enum RefractError: LocalizedError, Equatable, Sendable {
+    case invalidURL
+    case emptyKey
+    case unauthorized
+    case missingScope(String)
+    case rateLimited
+    case server(String)
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "That doesn't look like a valid Refract API URL."
+        case .emptyKey:
+            return "Enter a personal Refract key starting with rfk_."
+        case .unauthorized:
+            return "Refract rejected that key. Double-check your rfk_ personal key and try again."
+        case .missingScope(let scope):
+            return "This Refract key is missing the \(scope) scope. Enable it in Refract under Integrations -> Access and connected apps."
+        case .rateLimited:
+            return "Refract rate-limited this request. Wait a moment and try again."
+        case .server(let message):
+            return message
+        case .network(let message):
+            return "Couldn't reach Refract: \(message)"
+        }
+    }
+}
+
+// MARK: - OpenAPI Models (snake_case)
+
+struct RefractMember: Codable, Equatable, Sendable {
+    struct Credential: Codable, Equatable, Sendable {
+        let scopes: [String]
+    }
+
+    let id: String
+    let username: String?
+    let displayName: String?
+    let avatarUrl: String?
+    let credential: Credential?
+
+    enum CodingKeys: String, CodingKey {
+        case id, username, credential
+        case displayName = "display_name"
+        case avatarUrl = "avatar_url"
+    }
+}
+
+struct RefractCalendarFact: Codable, Equatable, Sendable {
+    let local: String
+    let tz: String?
+}
+
+struct RefractWorkIDs: Codable, Equatable, Sendable {
+    let refract: String
+    let tmdb: Int?
+    let imdb: String?
+    let tvdb: Int?
+}
+
+struct RefractGameIDs: Codable, Equatable, Sendable {
+    let refract: String
+    let rmdb: String?
+}
+
+struct RefractWork: Codable, Equatable, Sendable {
+    let type: String
+    let isAnime: Bool?
+    let ids: RefractWorkIDs
+    let title: String?
+    let originalTitle: String?
+    let year: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case type, ids, title, year
+        case isAnime = "is_anime"
+        case originalTitle = "original_title"
+    }
+}
+
+struct RefractGame: Codable, Equatable, Sendable {
+    let type: String
+    let ids: RefractGameIDs
+    let title: String?
+    let originalTitle: String?
+    let year: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case type, ids, title, year
+        case originalTitle = "original_title"
+    }
+}
+
+struct RefractLibraryItem: Codable, Equatable, Sendable {
+    let type: String
+    let isAnime: Bool?
+    let ids: RefractWorkIDs
+    let title: String?
+    let originalTitle: String?
+    let year: Int?
+    let status: String
+    let addedAt: String?
+    let updatedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type, ids, title, year, status
+        case isAnime = "is_anime"
+        case originalTitle = "original_title"
+        case addedAt = "added_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+struct RefractLibraryPage: Codable, Sendable {
+    let data: [RefractLibraryItem]
+    let nextCursor: String?
+    let hasMore: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case nextCursor = "next_cursor"
+        case hasMore = "has_more"
+    }
+}
+
+struct RefractMoviePlay: Codable, Sendable {
+    let id: String
+    let movie: RefractWork
+    let kind: String
+    let watchedAt: RefractCalendarFact?
+
+    enum CodingKeys: String, CodingKey {
+        case id, movie, kind
+        case watchedAt = "watched_at"
+    }
+}
+
+struct RefractMoviePlayPage: Codable, Sendable {
+    let data: [RefractMoviePlay]
+    let nextCursor: String?
+    let hasMore: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case nextCursor = "next_cursor"
+        case hasMore = "has_more"
+    }
+}
+
+struct RefractRatingItem: Codable, Sendable {
+    let target: String
+    let value: Int
+    let work: RefractWork?
+    let completedOn: RefractCalendarFact?
+
+    enum CodingKeys: String, CodingKey {
+        case target, value, work
+        case completedOn = "completed_on"
+    }
+}
+
+struct RefractRatingPage: Codable, Sendable {
+    let data: [RefractRatingItem]
+    let nextCursor: String?
+    let hasMore: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case nextCursor = "next_cursor"
+        case hasMore = "has_more"
+    }
+}
+
+struct RefractGamePlatform: Codable, Equatable, Sendable {
+    let name: String?
+    let abbreviation: String?
+}
+
+struct RefractGamePlay: Codable, Equatable, Sendable {
+    let playtimeMinutes: Int?
+    let progressPercent: Int?
+    let platforms: [RefractGamePlatform]?
+    let finishedOn: RefractCalendarFact?
+
+    enum CodingKeys: String, CodingKey {
+        case platforms
+        case playtimeMinutes = "playtime_minutes"
+        case progressPercent = "progress_percent"
+        case finishedOn = "finished_on"
+    }
+}
+
+struct RefractGameLibraryItem: Codable, Equatable, Sendable {
+    let type: String
+    let ids: RefractGameIDs
+    let title: String?
+    let originalTitle: String?
+    let year: Int?
+    let status: String
+    let rating: Int?
+    let lastPlayedAt: String?
+    let updatedAt: String?
+    let play: RefractGamePlay?
+
+    enum CodingKeys: String, CodingKey {
+        case type, ids, title, year, status, rating, play
+        case originalTitle = "original_title"
+        case lastPlayedAt = "last_played_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+struct RefractGameLibraryPage: Codable, Sendable {
+    let data: [RefractGameLibraryItem]
+    let nextCursor: String?
+    let hasMore: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case nextCursor = "next_cursor"
+        case hasMore = "has_more"
+    }
+}
+
+struct RefractGameRatingItem: Codable, Sendable {
+    let game: RefractGame
+    let value: Int
+    let completedOn: RefractCalendarFact?
+
+    enum CodingKeys: String, CodingKey {
+        case game, value
+        case completedOn = "completed_on"
+    }
+}
+
+struct RefractGameRatingPage: Codable, Sendable {
+    let data: [RefractGameRatingItem]
+    let nextCursor: String?
+    let hasMore: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case nextCursor = "next_cursor"
+        case hasMore = "has_more"
+    }
+}
+
+private struct RefractProblem: Codable {
+    let title: String?
+    let status: Int?
+    let code: String?
+    let detail: String?
+}
+
+private struct RefractRatePayload: Encodable {
+    let value: Int
+}
+
+// MARK: - Client
+
+final class RefractClient: Sendable {
+    static let defaultBaseURL = URL(string: "https://getrefract.app")!
+
+    let baseURL: URL
+    private let apiKey: String
+    private let session: URLSession
+
+    init(
+        baseURL: URL = RefractClient.defaultBaseURL,
+        apiKey: String,
+        session: URLSession = .shared
+    ) {
+        self.baseURL = baseURL
+        self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.session = session
+    }
+
+    static func normalizeBaseURL(_ raw: String) throws -> URL {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return defaultBaseURL }
+        if !trimmed.contains("://") {
+            trimmed = "https://\(trimmed)"
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        if trimmed.lowercased().hasSuffix("/v1") {
+            trimmed = String(trimmed.dropLast(3))
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        guard
+            let components = URLComponents(string: trimmed),
+            let scheme = components.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = components.host,
+            !host.isEmpty,
+            let url = components.url
+        else {
+            throw RefractError.invalidURL
+        }
+        return url
+    }
+
+    func testConnection() async throws -> RefractMember {
+        guard !apiKey.isEmpty else { throw RefractError.emptyKey }
+        let request = makeRequest(path: "/v1/me", method: "GET")
+        let (data, _) = try await perform(request)
+        return try JSONDecoder().decode(RefractMember.self, from: data)
+    }
+
+    func fetchCompletedMovies(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+        let libraryPage: RefractLibraryPage = try await getJSON(
+            path: "/v1/library",
+            query: [
+                URLQueryItem(name: "type", value: "movie"),
+                URLQueryItem(name: "status", value: "completed"),
+                URLQueryItem(name: "limit", value: "200"),
+            ]
+        )
+
+        var watchedDates: [String: String] = [:]
+        if let historyPage: RefractMoviePlayPage = try? await getJSON(
+            path: "/v1/history/movies",
+            query: [URLQueryItem(name: "limit", value: "200")]
+        ) {
+            for play in historyPage.data {
+                if watchedDates[play.movie.ids.refract] == nil, let local = play.watchedAt?.local {
+                    watchedDates[play.movie.ids.refract] = String(local.prefix(10))
+                }
+            }
+        }
+
+        var remoteRatings: [String: Int] = [:]
+        if let ratingPage: RefractRatingPage = try? await getJSON(
+            path: "/v1/ratings",
+            query: [
+                URLQueryItem(name: "target", value: "movie"),
+                URLQueryItem(name: "limit", value: "200"),
+            ]
+        ) {
+            for item in ratingPage.data {
+                if let workID = item.work?.ids.refract {
+                    remoteRatings[workID] = item.value
+                }
+            }
+        }
+
+        return libraryPage.data.map { entry in
+            let refractID = entry.ids.refract
+            let remoteValue = remoteRatings[refractID]
+            let remoteStars = remoteValue.map { RatingEngine.stars(fromRefractValue: $0) }
+            let breakdownKey = LocalBreakdownStore.key(moduleID: MoviesModulePlugin.moduleID, refractID: refractID)
+            let localBreakdown = remoteStars != nil ? savedBreakdowns[breakdownKey] : nil
+
+            var chips: [String] = []
+            if let year = entry.year { chips.append(String(year)) }
+            if entry.isAnime == true { chips.append("Anime") }
+
+            let title = entry.title ?? entry.originalTitle ?? "Untitled Movie"
+            let subtitle = entry.year.map { String($0) } ?? "Refract Movie"
+            let completedOn = watchedDates[refractID] ?? entry.updatedAt.map { String($0.prefix(10)) }
+            let palette = Self.coverPalette(for: title)
+
+            return MediaItem(
+                id: "refract-movie-\(refractID)",
+                moduleID: MoviesModulePlugin.moduleID,
+                title: title,
+                subtitle: subtitle,
+                metadataChips: chips,
+                completedOn: completedOn,
+                mediaKindSymbol: "film.fill",
+                existingStars: remoteStars,
+                rating: localBreakdown,
+                demoCoverStyle: DemoCoverStyle(
+                    spineHex: palette.spine,
+                    baseHex: palette.base,
+                    accentHex: palette.accent,
+                    inkHex: palette.ink,
+                    badgeText: entry.isAnime == true ? "Anime" : "Movie"
+                ),
+                refractID: refractID
+            )
+        }
+    }
+
+    func fetchCompletedGames(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+        let libraryPage: RefractGameLibraryPage = try await getJSON(
+            path: "/v1/games/library",
+            query: [
+                URLQueryItem(name: "status", value: "completed"),
+                URLQueryItem(name: "limit", value: "200"),
+            ]
+        )
+
+        var remoteRatings: [String: Int] = [:]
+        if let ratingPage: RefractGameRatingPage = try? await getJSON(
+            path: "/v1/ratings/games",
+            query: [URLQueryItem(name: "limit", value: "200")]
+        ) {
+            for item in ratingPage.data {
+                remoteRatings[item.game.ids.refract] = item.value
+            }
+        }
+
+        return libraryPage.data.map { entry in
+            let refractID = entry.ids.refract
+            let remoteValue = entry.rating ?? remoteRatings[refractID]
+            let remoteStars = remoteValue.map { RatingEngine.stars(fromRefractValue: $0) }
+            let breakdownKey = LocalBreakdownStore.key(moduleID: VideoGamesModulePlugin.moduleID, refractID: refractID)
+            let localBreakdown = remoteStars != nil ? savedBreakdowns[breakdownKey] : nil
+
+            var chips: [String] = []
+            if let minutes = entry.play?.playtimeMinutes, minutes >= 60 {
+                chips.append("\(minutes / 60) hr")
+            } else if let minutes = entry.play?.playtimeMinutes, minutes > 0 {
+                chips.append("\(minutes) min")
+            }
+            if let platform = entry.play?.platforms?.first {
+                if let abbr = platform.abbreviation ?? platform.name, !abbr.isEmpty {
+                    chips.append(abbr)
+                }
+            }
+            if let year = entry.year { chips.append(String(year)) }
+
+            let title = entry.title ?? entry.originalTitle ?? "Untitled Game"
+            let primaryPlatform = entry.play?.platforms?.first?.name ?? entry.play?.platforms?.first?.abbreviation
+            let subtitle = primaryPlatform ?? entry.year.map { String($0) } ?? "Refract Game"
+            let completedOn: String? = {
+                if let local = entry.play?.finishedOn?.local {
+                    return String(local.prefix(10))
+                }
+                if let lastPlayed = entry.lastPlayedAt {
+                    return String(lastPlayed.prefix(10))
+                }
+                if let updated = entry.updatedAt {
+                    return String(updated.prefix(10))
+                }
+                return nil
+            }()
+            let palette = Self.coverPalette(for: title)
+
+            return MediaItem(
+                id: "refract-game-\(refractID)",
+                moduleID: VideoGamesModulePlugin.moduleID,
+                title: title,
+                subtitle: subtitle,
+                metadataChips: Array(chips.prefix(3)),
+                completedOn: completedOn,
+                mediaKindSymbol: "gamecontroller.fill",
+                existingStars: remoteStars,
+                rating: localBreakdown,
+                demoCoverStyle: DemoCoverStyle(
+                    spineHex: palette.spine,
+                    baseHex: palette.base,
+                    accentHex: palette.accent,
+                    inkHex: palette.ink,
+                    badgeText: "Game"
+                ),
+                refractID: refractID
+            )
+        }
+    }
+
+    func rateMovie(refractID: String, value: Int) async throws {
+        try await sendRating(path: "/v1/ratings/movies/\(refractID)", value: value)
+    }
+
+    func deleteMovieRating(refractID: String) async throws {
+        try await sendDelete(path: "/v1/ratings/movies/\(refractID)")
+    }
+
+    func rateGame(refractID: String, value: Int) async throws {
+        try await sendRating(path: "/v1/ratings/games/\(refractID)", value: value)
+    }
+
+    func deleteGameRating(refractID: String) async throws {
+        try await sendDelete(path: "/v1/ratings/games/\(refractID)")
+    }
+
+    // MARK: - HTTP Helpers
+
+    private func getJSON<T: Decodable>(path: String, query: [URLQueryItem] = []) async throws -> T {
+        let request = makeRequest(path: path, method: "GET", query: query)
+        let (data, _) = try await perform(request)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func sendRating(path: String, value: Int) async throws {
+        let clamped = min(max(value, 1), 10)
+        var request = makeRequest(path: path, method: "PUT")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(RefractRatePayload(value: clamped))
+        _ = try await perform(request)
+    }
+
+    private func sendDelete(path: String) async throws {
+        let request = makeRequest(path: path, method: "DELETE")
+        _ = try await perform(request)
+    }
+
+    private func makeRequest(path: String, method: String, query: [URLQueryItem] = []) -> URLRequest {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            components.queryItems = query
+        }
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw RefractError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw RefractError.network("Invalid response from Refract.")
+        }
+
+        if (200...299).contains(http.statusCode) {
+            return (data, http)
+        }
+
+        let problem = try? JSONDecoder().decode(RefractProblem.self, from: data)
+        if http.statusCode == 401 {
+            throw RefractError.unauthorized
+        }
+        if http.statusCode == 403 {
+            let scopeHint = problem?.detail ?? problem?.title ?? "required"
+            throw RefractError.missingScope(scopeHint)
+        }
+        if http.statusCode == 429 {
+            throw RefractError.rateLimited
+        }
+        let message = problem?.detail ?? problem?.title ?? "Refract returned HTTP \(http.statusCode)."
+        throw RefractError.server(message)
+    }
+
+    private static let palettes: [(spine: String, base: String, accent: String, ink: String)] = [
+        ("#E0523E", "#1F4E8C", "#F4C26B", "#F6F1E7"),
+        ("#1F4E8C", "#C94C38", "#F7E6C4", "#FFFDF8"),
+        ("#D9961A", "#28665A", "#E9D9A9", "#F7F5EE"),
+        ("#E0523E", "#2E3557", "#F2A68D", "#F7F3EB"),
+        ("#28665A", "#B56A2B", "#F6E5B8", "#FFFDF8"),
+    ]
+
+    private static func coverPalette(for title: String) -> (spine: String, base: String, accent: String, ink: String) {
+        let hash = title.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return palettes[abs(hash) % palettes.count]
+    }
+}
+
+struct RefractServiceConnector: RatingServiceConnector {
+    let id = "refract"
+    let displayName = "Refract"
+    let supportsLiveSync = true
+    let plannedIntegrations = ["Refract"]
+
+    private let client: RefractClient
+    private let moduleID: String
+    private let breakdownStore: LocalBreakdownStore
+
+    init(client: RefractClient, moduleID: String, breakdownStore: LocalBreakdownStore) {
+        self.client = client
+        self.moduleID = moduleID
+        self.breakdownStore = breakdownStore
+    }
+
+    func fetchItems() async throws -> [MediaItem] {
+        let saved = breakdownStore.loadAll()
+        if moduleID == MoviesModulePlugin.moduleID {
+            return try await client.fetchCompletedMovies(savedBreakdowns: saved)
+        }
+        return try await client.fetchCompletedGames(savedBreakdowns: saved)
+    }
+
+    func submitRating(for item: MediaItem, rating: ModuleRating) async throws -> MediaItem {
+        guard let refractID = item.refractID else { return item }
+        let value = RatingEngine.refractValue(forStars: rating.stars)
+        if moduleID == MoviesModulePlugin.moduleID {
+            try await client.rateMovie(refractID: refractID, value: value)
+        } else {
+            try await client.rateGame(refractID: refractID, value: value)
+        }
+        breakdownStore.save(rating, moduleID: moduleID, refractID: refractID)
+
+        var updated = item
+        updated.rating = rating
+        updated.existingStars = RatingEngine.stars(fromRefractValue: value)
+        return updated
+    }
+
+    func removeRating(for item: MediaItem) async throws -> MediaItem {
+        guard let refractID = item.refractID else { return item }
+        if moduleID == MoviesModulePlugin.moduleID {
+            try await client.deleteMovieRating(refractID: refractID)
+        } else {
+            try await client.deleteGameRating(refractID: refractID)
+        }
+        breakdownStore.remove(moduleID: moduleID, refractID: refractID)
+
+        var updated = item
+        updated.rating = nil
+        updated.existingStars = nil
+        return updated
+    }
+}

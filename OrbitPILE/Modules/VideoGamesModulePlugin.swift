@@ -14,7 +14,7 @@ struct VideoGamesModulePlugin: RatingModulePlugin {
     let creatorLabel = "Studio"
     let enabledByDefault = false
     let supportsManualAdd = true
-    let plannedServiceNames = ["Steam", "Backloggd", "HowLongToBeat"]
+    let plannedServiceNames = ["Refract", "Steam", "Backloggd"]
     let defaultVariantID = "story"
 
     let variants: [RatingVariantDefinition] = [

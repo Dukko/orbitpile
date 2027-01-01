@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   bandRangeLabel,
   CAWPILE_SLOTS,
@@ -6,51 +6,53 @@ import {
   VIBE_BANDS,
   vibeBandFor,
   type CawpileSlot,
-  type CawpileVariant,
   type PartialCawpileScores,
-  type SaveCawpileRequest,
   type VibeBand,
 } from '../lib/cawpile';
-import { getSlotGuide, getSlotName } from '../lib/cawpileGuide';
-import type { CawpileDraft, ReadingHistoryItem } from '../lib/demoBooks';
 import type { ConnectionSettings } from '../lib/api';
+import { getModuleGuide, type MediaItem, type ModuleDefinition, type ModuleDraft } from '../lib/modules';
 import { pulseHaptic } from '../lib/storage';
 import { BookCover } from './BookCover';
-import { CawpileRail } from './CawpileRail';
 import { GesturalScoreTrack } from './GesturalScoreTrack';
 import { ArrowLeftIcon, ArrowRightIcon, ChevronIcon, HelpCircleIcon, LeafIcon, SealCheckIcon } from './Icons';
 import { RatingReveal } from './RatingReveal';
 
 interface RatingStudioProps {
-  item: ReadingHistoryItem;
+  item: MediaItem;
+  moduleDef: ModuleDefinition;
   connection: ConnectionSettings | null;
-  isDemo: boolean;
-  initialDraft?: CawpileDraft;
+  saveLabel: string;
+  destinationLabel: string;
+  initialDraft?: ModuleDraft;
   hapticsEnabled: boolean;
   showVibeHelperByDefault: boolean;
-  nextBookAfterCurrent: ReadingHistoryItem | null;
-  onSaveDraft: (item: ReadingHistoryItem, variant: CawpileVariant, scores: PartialCawpileScores, currentSlot: CawpileSlot) => void;
-  onCommitRating: (item: ReadingHistoryItem, request: SaveCawpileRequest) => Promise<void>;
+  nextItemAfterCurrent: MediaItem | null;
+  onSaveDraft: (item: MediaItem, variantId: string, scores: PartialCawpileScores, currentSlot: CawpileSlot) => void;
+  onCommitRating: (item: MediaItem, variantId: string, scores: Record<CawpileSlot, number>) => Promise<void>;
   onClose: () => void;
-  onRateNext: (next: ReadingHistoryItem) => void;
+  onRateNext: (next: MediaItem) => void;
 }
 
 export const RatingStudio: React.FC<RatingStudioProps> = ({
   item,
+  moduleDef,
   connection,
-  isDemo,
+  saveLabel,
+  destinationLabel,
   initialDraft,
   hapticsEnabled,
   showVibeHelperByDefault,
-  nextBookAfterCurrent,
+  nextItemAfterCurrent,
   onSaveDraft,
   onCommitRating,
   onClose,
   onRateNext,
 }) => {
-  const [variant, setVariant] = useState<CawpileVariant>(initialDraft?.variant ?? item.cawpile?.variant ?? 'fiction');
+  const [variantId, setVariantId] = useState<string>(
+    initialDraft?.variantId ?? item.rating?.variantId ?? moduleDef.defaultVariantId
+  );
   const [scores, setScores] = useState<PartialCawpileScores>(
-    initialDraft?.scores ?? (item.cawpile ? { ...item.cawpile.scores } : {})
+    initialDraft?.scores ?? (item.rating ? { ...item.rating.scores } : {})
   );
   const [step, setStep] = useState<CawpileSlot | 'reveal'>(initialDraft?.currentSlot ?? 'c');
   const [showGuide, setShowGuide] = useState(false);
@@ -61,12 +63,12 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
   const activeSlot = step === 'reveal' ? null : step;
   const scoredCount = CAWPILE_SLOTS.filter((s) => scores[s] !== undefined).length;
 
-  const persist = (nextVariant: CawpileVariant, nextScores: PartialCawpileScores, nextStep: CawpileSlot | 'reveal') => {
+  const persist = (nextVariant: string, nextScores: PartialCawpileScores, nextStep: CawpileSlot | 'reveal') => {
     onSaveDraft(item, nextVariant, nextScores, nextStep === 'reveal' ? 'e' : nextStep);
   };
 
-  const handleVariantChange = (nextVariant: CawpileVariant) => {
-    setVariant(nextVariant);
+  const handleVariantChange = (nextVariant: string) => {
+    setVariantId(nextVariant);
     persist(nextVariant, scores, step);
   };
 
@@ -75,7 +77,7 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
     const val = scores[slot];
     setSelectedBand(val !== undefined ? vibeBandFor(val) : null);
     setStep(slot);
-    persist(variant, scores, slot);
+    persist(variantId, scores, slot);
   };
 
   const goNext = (from: CawpileSlot) => {
@@ -95,8 +97,29 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
     const nextScores = { ...scores, [slot]: value };
     setScores(nextScores);
     setSelectedBand(vibeBandFor(value));
-    persist(variant, nextScores, slot);
+    persist(variantId, nextScores, slot);
   };
+
+  useEffect(() => {
+    if (didSave || step === 'reveal') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key)) {
+        const val = e.key === '0' ? 10 : Number(e.key);
+        setSlotScore(step, val);
+        return;
+      }
+      const idx = CAWPILE_SLOTS.indexOf(step);
+      if (e.key === 'ArrowLeft' && idx > 0) {
+        jumpTo(CAWPILE_SLOTS[idx - 1]);
+      } else if ((e.key === 'ArrowRight' || e.key === 'Enter') && scores[step] !== undefined) {
+        goNext(step);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const onTouchStart = (e: React.TouchEvent) => {
     if ((e.target as HTMLElement).closest('.track-grid')) return;
@@ -118,24 +141,25 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
   };
 
   const slot = activeSlot ?? 'c';
-  const guide = getSlotGuide(slot, variant);
+  const guide = getModuleGuide(moduleDef, variantId, slot);
   const currentValue = scores[slot];
   const activeBand = currentValue !== undefined ? vibeBandFor(currentValue) : selectedBand;
   const idx = CAWPILE_SLOTS.indexOf(slot);
   const prevSlot = idx > 0 ? CAWPILE_SLOTS[idx - 1] : null;
   const nextSlot = idx < CAWPILE_SLOTS.length - 1 ? CAWPILE_SLOTS[idx + 1] : null;
+  const revealReady = isCompleteScores(scores);
 
   return (
-    <div className="studio-overlay" role="dialog" aria-modal="true" aria-label={`Rate ${item.title || 'book'} with CAWPILE`}>
+    <div className="studio-overlay" role="dialog" aria-modal="true" aria-label={`Rate ${item.title} with CAWPILE`}>
       {!didSave && (
         <header className="studio-top">
-          <div className="studio-top-inner">
+          <div className="studio-top-inner studio-wide">
             <div className="studio-nav-row">
               <button
                 type="button"
                 className="text-btn"
                 onClick={() => {
-                  persist(variant, scores, step);
+                  persist(variantId, scores, step);
                   onClose();
                 }}
               >
@@ -150,56 +174,76 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
             <div className="studio-book-row">
               <BookCover item={item} connection={connection} width={32} height={46} radius={5} />
               <div className="studio-book-meta">
-                <div className="studio-book-title">{item.title || 'Untitled Book'}</div>
+                <div className="studio-book-title">{item.title}</div>
                 <div className="studio-book-sub">{scoredCount} of 7 stamped</div>
               </div>
-              <div className="segmented" style={{ width: 152, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className={`seg-btn ${variant === 'fiction' ? 'active' : ''}`}
-                  style={{ minHeight: 32, fontSize: '0.72rem', padding: '0 6px' }}
-                  onClick={() => handleVariantChange('fiction')}
-                >
-                  Fiction
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${variant === 'nonfiction' ? 'active' : ''}`}
-                  style={{ minHeight: 32, fontSize: '0.72rem', padding: '0 6px' }}
-                  onClick={() => handleVariantChange('nonfiction')}
-                >
-                  Non-fiction
-                </button>
+              <div className="segmented" style={{ width: 162, flexShrink: 0 }}>
+                {moduleDef.variants.map((variant) => (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    className={`seg-btn ${variantId === variant.id ? 'active' : ''}`}
+                    style={{ minHeight: 32, fontSize: '0.72rem', padding: '0 6px' }}
+                    onClick={() => handleVariantChange(variant.id)}
+                  >
+                    {variant.shortName}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <CawpileRail
-              scores={scores}
-              variant={variant}
-              activeSlot={activeSlot}
-              isRevealActive={step === 'reveal'}
-              onSelectSlot={jumpTo}
-              onSelectReveal={() => {
-                if (isCompleteScores(scores)) setStep('reveal');
-              }}
-            />
+            <div className="letter-rail" role="tablist" aria-label="CAWPILE categories">
+              {CAWPILE_SLOTS.map((s) => {
+                const val = scores[s];
+                const isActive = activeSlot === s && step !== 'reveal';
+                const g = getModuleGuide(moduleDef, variantId, s);
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-label={`${g.name}, ${val !== undefined ? `scored ${val} out of 10` : 'not scored yet'}`}
+                    className={`rail-tile ${isActive ? 'active' : val !== undefined ? 'scored' : ''}`}
+                    onClick={() => jumpTo(s)}
+                  >
+                    <span className="rail-letter">{s.toUpperCase()}</span>
+                    <span className="rail-val">{val !== undefined ? val : '-'}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`rail-tile reveal ${step === 'reveal' ? 'active' : revealReady ? 'ready' : ''}`}
+                disabled={!revealReady}
+                aria-label={revealReady ? 'Review final CAWPILE score' : 'Score all seven letters to reveal final rating'}
+                onClick={() => {
+                  if (revealReady) setStep('reveal');
+                }}
+              >
+                <SealCheckIcon size={14} />
+                <span className="rail-val">{revealReady ? 'End' : 'Sum'}</span>
+              </button>
+            </div>
           </div>
         </header>
       )}
 
       {step === 'reveal' ? (
         <div className="studio-scroll">
-          <div className="studio-body">
+          <div className="studio-body studio-wide">
             <RatingReveal
               item={item}
-              variant={variant}
+              moduleDef={moduleDef}
+              variantId={variantId}
               scores={scores}
-              isDemo={isDemo}
+              saveLabel={saveLabel}
+              destinationLabel={destinationLabel}
               didSave={didSave}
-              nextBookAfterCurrent={nextBookAfterCurrent}
+              nextItemAfterCurrent={nextItemAfterCurrent}
               onEditSlot={jumpTo}
-              onSave={async (req) => {
-                await onCommitRating(item, req);
+              onSave={async (vId, completeScores) => {
+                await onCommitRating(item, vId, completeScores);
                 pulseHaptic(hapticsEnabled, 25);
                 setDidSave(true);
               }}
@@ -211,25 +255,25 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
       ) : (
         <>
           <div className="studio-scroll" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-            <div className="studio-body">
-              <div className="cat-header">
-                <div className="cat-stamp">{slot.toUpperCase()}</div>
-                <div>
-                  <h2 className="cat-title">{guide.name}</h2>
-                  <p className="cat-prompt">{guide.shortPrompt}</p>
+            <div className="studio-body studio-wide studio-two-col">
+              <div className="studio-col">
+                <div className="cat-header">
+                  <div className="cat-stamp">{slot.toUpperCase()}</div>
+                  <div>
+                    <h2 className="cat-title">{guide.name}</h2>
+                    <p className="cat-prompt">{guide.shortPrompt}</p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="zine-card" style={{ padding: '6px 14px' }}>
-                <button type="button" className="guide-toggle" onClick={() => setShowGuide((v) => !v)}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    <HelpCircleIcon size={18} />
-                    {showGuide ? 'Hide guide & questions' : 'What does this mean? Examples & tips'}
-                  </span>
-                  <ChevronIcon direction={showGuide ? 'up' : 'down'} />
-                </button>
-                {showGuide && (
-                  <div className="guide-body">
+                <div className="zine-card guide-card" style={{ padding: '6px 14px' }}>
+                  <button type="button" className="guide-toggle" onClick={() => setShowGuide((v) => !v)}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <HelpCircleIcon size={18} />
+                      {showGuide ? 'Hide guide & questions' : 'What does this mean? Examples & tips'}
+                    </span>
+                    <ChevronIcon direction={showGuide ? 'up' : 'down'} />
+                  </button>
+                  <div className={`guide-body ${showGuide ? 'open' : ''}`}>
                     <p style={{ margin: 0 }}>{guide.plainExplanation}</p>
                     <div className="guide-tip">
                       <span style={{ color: 'var(--teal)', display: 'inline-flex', marginTop: 2 }}>
@@ -243,92 +287,95 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
                       ))}
                     </ul>
                   </div>
-                )}
+                </div>
               </div>
 
-              {showVibeHelperByDefault && (
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <strong style={{ fontSize: '0.9rem' }}>Narrow it down first</strong>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--secondary-ink)' }}>Optional</span>
+              <div className="studio-col">
+                {showVibeHelperByDefault && (
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <strong style={{ fontSize: '0.9rem' }}>Narrow it down first</strong>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--secondary-ink)' }}>Optional</span>
+                    </div>
+                    <div className="vibe-grid">
+                      {VIBE_BANDS.map((band) => {
+                        const copy = guide.vibeLabels[band.id];
+                        const selected = activeBand === band.id;
+                        return (
+                          <button
+                            key={band.id}
+                            type="button"
+                            className={`vibe-card ${band.id} ${selected ? 'selected' : ''}`}
+                            onClick={() => {
+                              pulseHaptic(hapticsEnabled, 12);
+                              setSelectedBand(band.id);
+                              if (currentValue === undefined || vibeBandFor(currentValue) !== band.id) {
+                                setSlotScore(slot, band.defaultScore);
+                              }
+                            }}
+                          >
+                            <span className="band-num">{band.label}</span>
+                            <span className="band-title">{copy.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="vibe-grid">
-                    {VIBE_BANDS.map((band) => {
-                      const copy = guide.vibeLabels[band.id];
-                      const selected = activeBand === band.id;
-                      return (
-                        <button
-                          key={band.id}
-                          type="button"
-                          className={`vibe-card ${band.id} ${selected ? 'selected' : ''}`}
-                          onClick={() => {
-                            pulseHaptic(hapticsEnabled, 12);
-                            setSelectedBand(band.id);
-                            if (currentValue === undefined || vibeBandFor(currentValue) !== band.id) {
-                              setSlotScore(slot, band.defaultScore);
-                            }
+                )}
+
+                <div className="zine-card" style={{ padding: 16 }}>
+                  <div className="score-readout-row">
+                    {currentValue !== undefined ? (
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+                        <span
+                          className="score-big"
+                          style={{
+                            color:
+                              vibeBandFor(currentValue) === 'low'
+                                ? 'var(--coral)'
+                                : vibeBandFor(currentValue) === 'mid'
+                                  ? 'var(--cobalt)'
+                                  : 'var(--teal)',
                           }}
                         >
-                          <span className="band-num">{band.label}</span>
-                          <span className="band-title">{copy.title}</span>
-                        </button>
-                      );
-                    })}
+                          {currentValue}
+                        </span>
+                        <span className="tnum" style={{ fontWeight: 700, color: 'var(--secondary-ink)' }}>
+                          / 10
+                        </span>
+                      </div>
+                    ) : (
+                      <strong style={{ fontSize: '1.05rem', color: 'var(--cobalt)' }}>Slide or tap a number</strong>
+                    )}
+                    {currentValue !== undefined && (
+                      <span className="meta-chip">{bandRangeLabel(vibeBandFor(currentValue))} band</span>
+                    )}
                   </div>
+
+                  <p
+                    className="score-anchor"
+                    style={{ color: currentValue !== undefined ? 'var(--ink)' : 'var(--secondary-ink)' }}
+                  >
+                    {currentValue !== undefined
+                      ? guide.scoreAnchors[currentValue]
+                      : 'Slide or tap a number from 1 to 10 below to see what each score feels like.'}
+                  </p>
+
+                  <GesturalScoreTrack
+                    value={currentValue}
+                    highlightedBand={activeBand}
+                    hapticsEnabled={hapticsEnabled}
+                    slotName={guide.name}
+                    onSelect={(val) => setSlotScore(slot, val)}
+                  />
                 </div>
-              )}
-
-              <div className="zine-card" style={{ padding: 16 }}>
-                <div className="score-readout-row">
-                  {currentValue !== undefined ? (
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                      <span
-                        className="score-big"
-                        style={{
-                          color:
-                            vibeBandFor(currentValue) === 'low'
-                              ? 'var(--coral)'
-                              : vibeBandFor(currentValue) === 'mid'
-                                ? 'var(--cobalt)'
-                                : 'var(--teal)',
-                        }}
-                      >
-                        {currentValue}
-                      </span>
-                      <span className="tnum" style={{ fontWeight: 700, color: 'var(--secondary-ink)' }}>
-                        / 10
-                      </span>
-                    </div>
-                  ) : (
-                    <strong style={{ fontSize: '1.05rem', color: 'var(--cobalt)' }}>Slide or tap a number</strong>
-                  )}
-                  {currentValue !== undefined && (
-                    <span className="meta-chip">{bandRangeLabel(vibeBandFor(currentValue))} band</span>
-                  )}
-                </div>
-
-                <p
-                  className="score-anchor"
-                  style={{ color: currentValue !== undefined ? 'var(--ink)' : 'var(--secondary-ink)' }}
-                >
-                  {currentValue !== undefined
-                    ? guide.scoreAnchors[currentValue]
-                    : 'Slide or tap a number from 1 to 10 below to see what each score feels like.'}
-                </p>
-
-                <GesturalScoreTrack
-                  value={currentValue}
-                  highlightedBand={activeBand}
-                  hapticsEnabled={hapticsEnabled}
-                  slotName={guide.name}
-                  onSelect={(val) => setSlotScore(slot, val)}
-                />
+                <p className="kbd-hint">Keyboard: press 1-9 (0 for 10), arrow keys to move.</p>
               </div>
             </div>
           </div>
 
           <footer className="studio-footer">
-            <div className="studio-footer-inner">
+            <div className="studio-footer-inner studio-wide">
               <button
                 type="button"
                 className="btn-secondary"
@@ -347,7 +394,7 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
                 {currentValue === undefined
                   ? 'Pick a score to continue'
                   : nextSlot
-                    ? `Next: ${getSlotName(nextSlot, variant)}`
+                    ? `Next: ${getModuleGuide(moduleDef, variantId, nextSlot).name}`
                     : isCompleteScores(scores)
                       ? 'See Final Rating'
                       : 'Finish remaining letters'}

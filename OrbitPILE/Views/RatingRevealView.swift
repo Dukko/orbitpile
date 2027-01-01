@@ -44,12 +44,19 @@ struct RatingRevealView: View {
         if module.id == BooksModulePlugin.moduleID {
             return appState.connectionMode.isDemo ? "Save to Demo Library" : "Save to BookOrbit"
         }
+        if item.refractID != nil && appState.isRefractConnected {
+            return "Save to Refract"
+        }
         return "Save to \(module.displayName) Library"
     }
 
     private var starDestinationLabel: String {
         if module.id == BooksModulePlugin.moduleID {
             return "\(RatingEngine.formattedStars(computedStars)) stars in BookOrbit"
+        }
+        if item.refractID != nil && appState.isRefractConnected {
+            let val = RatingEngine.refractValue(forStars: computedStars)
+            return "\(RatingEngine.formattedStars(computedStars)) stars (\(val)/10) in Refract"
         }
         return "\(RatingEngine.formattedStars(computedStars)) stars"
     }

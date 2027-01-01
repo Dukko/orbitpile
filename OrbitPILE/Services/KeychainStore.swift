@@ -11,6 +11,7 @@ enum KeychainKeys {
     static let apiKey = "bookorbit.apiKey"
     static let accessToken = "bookorbit.accessToken"
     static let refreshToken = "bookorbit.refreshToken"
+    static let refractApiKey = "refract.apiKey"
 }
 
 final class KeychainStore: SecretStoring, Sendable {

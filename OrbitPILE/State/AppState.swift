@@ -43,6 +43,10 @@ final class AppState {
     var moduleItems: [String: [MediaItem]] = [:]
     var moduleDrafts: [String: ModuleDraft] = [:]
 
+    var refractConnection: RefractConnectionInfo?
+    var refractErrorMessage: String?
+    var isLoadingRefract = false
+
     var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: DefaultsKey.hapticsEnabled) }
     }
@@ -52,14 +56,17 @@ final class AppState {
     }
 
     private(set) var liveClient: BookOrbitClient?
+    private(set) var refractClient: RefractClient?
     private let keychain: SecretStoring
     private let draftStore: DraftStore
     private let localModuleStore: LocalModuleStore
     private let moduleDraftStore: ModuleDraftStore
+    private let breakdownStore: LocalBreakdownStore
     private let defaults: UserDefaults
 
     private enum DefaultsKey {
         static let connectionInfo = "orbitpile.connectionInfo"
+        static let refractConnectionInfo = "orbitpile.refractConnectionInfo"
         static let hapticsEnabled = "orbitpile.hapticsEnabled"
         static let showVibeHelper = "orbitpile.showVibeHelper"
         static let seededDemoDraft = "orbitpile.seededDemoDraft"
@@ -73,6 +80,7 @@ final class AppState {
         draftStore: DraftStore = DraftStore(),
         localModuleStore: LocalModuleStore = LocalModuleStore(),
         moduleDraftStore: ModuleDraftStore = ModuleDraftStore(),
+        breakdownStore: LocalBreakdownStore = LocalBreakdownStore(),
         defaults: UserDefaults = .standard,
         modules: [any RatingModulePlugin] = ModuleRegistry.builtIn
     ) {
@@ -80,6 +88,7 @@ final class AppState {
         self.draftStore = draftStore
         self.localModuleStore = localModuleStore
         self.moduleDraftStore = moduleDraftStore
+        self.breakdownStore = breakdownStore
         self.defaults = defaults
         self.modules = modules
 
@@ -109,7 +118,16 @@ final class AppState {
         self.moduleDrafts = moduleDraftStore.loadAll()
         loadAllLocalModules()
         restoreConnectionOrStartDemo()
+        restoreRefractConnectionIfSaved()
         syncBooksModuleState()
+    }
+
+    var isRefractConnected: Bool {
+        refractClient != nil && refractConnection != nil
+    }
+
+    func isRefractModule(_ moduleID: String) -> Bool {
+        isRefractConnected && (moduleID == MoviesModulePlugin.moduleID || moduleID == VideoGamesModulePlugin.moduleID)
     }
 
     // MARK: - Module Registry & Toggle Controls
@@ -421,6 +439,8 @@ final class AppState {
     func loadActiveModule() async {
         if activeModuleID == BooksModulePlugin.moduleID {
             await loadBooks()
+        } else if isRefractModule(activeModuleID) {
+            await loadRefractModules()
         } else {
             ensureLocalModuleLoaded(activeModuleID)
         }
@@ -519,6 +539,81 @@ final class AppState {
     private func persistConnectionInfo(_ info: ServerConnectionInfo) {
         if let data = try? JSONEncoder().encode(info) {
             defaults.set(data, forKey: DefaultsKey.connectionInfo)
+        }
+    }
+
+    // MARK: - Refract Live Sync (Movies & Video Games)
+
+    private func restoreRefractConnectionIfSaved() {
+        guard
+            let data = defaults.data(forKey: DefaultsKey.refractConnectionInfo),
+            let info = try? JSONDecoder().decode(RefractConnectionInfo.self, from: data),
+            let url = URL(string: info.baseURLString),
+            let apiKey = keychain.load(forKey: KeychainKeys.refractApiKey),
+            !apiKey.isEmpty
+        else {
+            return
+        }
+        refractConnection = info
+        refractClient = RefractClient(baseURL: url, apiKey: apiKey)
+        if isModuleEnabled(MoviesModulePlugin.moduleID) || isModuleEnabled(VideoGamesModulePlugin.moduleID) {
+            Task { await loadRefractModules() }
+        }
+    }
+
+    func connectRefract(apiKey: String, rawBaseURL: String = "https://getrefract.app") async throws {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw RefractError.emptyKey }
+
+        let baseURL = try RefractClient.normalizeBaseURL(rawBaseURL)
+        let client = RefractClient(baseURL: baseURL, apiKey: trimmedKey)
+        let member = try await client.testConnection()
+
+        try keychain.save(trimmedKey, forKey: KeychainKeys.refractApiKey)
+        let info = RefractConnectionInfo(
+            baseURLString: baseURL.absoluteString,
+            username: member.username,
+            displayName: member.displayName,
+            scopes: member.credential?.scopes ?? []
+        )
+        if let data = try? JSONEncoder().encode(info) {
+            defaults.set(data, forKey: DefaultsKey.refractConnectionInfo)
+        }
+        refractClient = client
+        refractConnection = info
+        refractErrorMessage = nil
+        statusBanner = info.canWriteRatings
+            ? "Connected to Refract as \(info.accountLabel)."
+            : "Connected to Refract, though this key is missing ratings:write."
+        await loadRefractModules()
+    }
+
+    func disconnectRefract() {
+        keychain.delete(forKey: KeychainKeys.refractApiKey)
+        defaults.removeObject(forKey: DefaultsKey.refractConnectionInfo)
+        refractClient = nil
+        refractConnection = nil
+        refractErrorMessage = nil
+        ensureLocalModuleLoaded(MoviesModulePlugin.moduleID)
+        ensureLocalModuleLoaded(VideoGamesModulePlugin.moduleID)
+        statusBanner = "Disconnected from Refract. Movies and Games are using local libraries."
+    }
+
+    func loadRefractModules() async {
+        guard let client = refractClient else { return }
+        isLoadingRefract = true
+        refractErrorMessage = nil
+        defer { isLoadingRefract = false }
+
+        let saved = breakdownStore.loadAll()
+        do {
+            async let movies = client.fetchCompletedMovies(savedBreakdowns: saved)
+            async let games = client.fetchCompletedGames(savedBreakdowns: saved)
+            let (loadedMovies, loadedGames) = try await (movies, games)
+            moduleItems[MoviesModulePlugin.moduleID] = loadedMovies
+            moduleItems[VideoGamesModulePlugin.moduleID] = loadedGames
+        } catch {
+            refractErrorMessage = error.localizedDescription
         }
     }
 
@@ -660,6 +755,22 @@ final class AppState {
             stars: computedStars
         )
 
+        if item.refractID != nil, let client = refractClient {
+            let connector = RefractServiceConnector(
+                client: client,
+                moduleID: item.moduleID,
+                breakdownStore: breakdownStore
+            )
+            let updated = try await connector.submitRating(for: item, rating: rating)
+            var list = moduleItems[item.moduleID] ?? []
+            if let index = list.firstIndex(where: { $0.id == item.id }) {
+                list[index] = updated
+                moduleItems[item.moduleID] = list
+            }
+            discardDraft(for: item)
+            return
+        }
+
         var list = moduleItems[item.moduleID] ?? []
         if let index = list.firstIndex(where: { $0.id == item.id }) {
             list[index].rating = rating
@@ -673,6 +784,22 @@ final class AppState {
     func removeRating(for item: MediaItem) async throws {
         if item.moduleID == BooksModulePlugin.moduleID, let bookItem = item.bookOrbitItem {
             try await removeCawpile(for: bookItem)
+            return
+        }
+
+        if item.refractID != nil, let client = refractClient {
+            let connector = RefractServiceConnector(
+                client: client,
+                moduleID: item.moduleID,
+                breakdownStore: breakdownStore
+            )
+            let updated = try await connector.removeRating(for: item)
+            var list = moduleItems[item.moduleID] ?? []
+            if let index = list.firstIndex(where: { $0.id == item.id }) {
+                list[index] = updated
+                moduleItems[item.moduleID] = list
+            }
+            discardDraft(for: item)
             return
         }
 

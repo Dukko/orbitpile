@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { fetchCoverObjectUrl, type ConnectionSettings } from '../lib/api';
-import type { ReadingHistoryItem } from '../lib/demoBooks';
-import { BookIcon, HeadphonesIcon } from './Icons';
+import type { MediaItem } from '../lib/modules';
+import { BookIcon, FilmIcon, GamepadIcon, HeadphonesIcon } from './Icons';
 
 interface BookCoverProps {
-  item: ReadingHistoryItem;
+  item: MediaItem;
   connection: ConnectionSettings | null;
   width?: number;
   height?: number;
@@ -13,26 +13,28 @@ interface BookCoverProps {
 
 export const BookCover: React.FC<BookCoverProps> = ({ item, connection, width = 76, height = 112, radius = 9 }) => {
   const [src, setSrc] = useState<string | null>(null);
+  const book = item.bookOrbitItem;
 
   useEffect(() => {
     let active = true;
-    if (!connection || item.bookId === null || item.demoCoverStyle) {
+    if (!connection || !book || book.bookId === null || item.demoCoverStyle) {
       setSrc(null);
       return;
     }
-    fetchCoverObjectUrl(connection, item.bookId, item.coverVersion).then((url) => {
+    fetchCoverObjectUrl(connection, book.bookId, book.coverVersion).then((url) => {
       if (active) setSrc(url);
     });
     return () => {
       active = false;
     };
-  }, [connection, item.bookId, item.coverVersion, item.demoCoverStyle]);
+  }, [connection, book, item.demoCoverStyle]);
 
   const style = item.demoCoverStyle;
   const bg = style?.baseHex ?? '#1F4E8C';
   const accent = style?.accentHex ?? '#F4C26B';
   const ink = style?.inkHex ?? '#FFFFFF';
   const padding = width >= 58 ? 8 : 5;
+  const glyphSize = width >= 44 ? 14 : 11;
 
   return (
     <div
@@ -64,13 +66,21 @@ export const BookCover: React.FC<BookCoverProps> = ({ item, connection, width = 
           {width >= 58 ? (
             <>
               <span className="cover-badge" style={{ color: accent }}>
-                {style?.badgeText ?? 'Book'}
+                {style?.badgeText ?? item.moduleId}
               </span>
-              <span className="cover-title">{item.title || 'Untitled Book'}</span>
+              <span className="cover-title">{item.title || 'Untitled'}</span>
             </>
           ) : (
             <span className="cover-glyph">
-              {item.format === 'audiobook' ? <HeadphonesIcon size={width >= 44 ? 14 : 11} /> : <BookIcon size={width >= 44 ? 14 : 11} />}
+              {item.mediaKind === 'audiobook' ? (
+                <HeadphonesIcon size={glyphSize} />
+              ) : item.mediaKind === 'movie' ? (
+                <FilmIcon size={glyphSize} />
+              ) : item.mediaKind === 'game' ? (
+                <GamepadIcon size={glyphSize} />
+              ) : (
+                <BookIcon size={glyphSize} />
+              )}
             </span>
           )}
         </>

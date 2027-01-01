@@ -1,47 +1,64 @@
 import React from 'react';
 import { formatStars } from '../lib/cawpile';
-import { getSlotName } from '../lib/cawpileGuide';
-import { effectiveStars, formatFinishedDate, type CawpileDraft, type ReadingHistoryItem } from '../lib/demoBooks';
+import { formatFinishedDate } from '../lib/demoBooks';
 import type { ConnectionSettings } from '../lib/api';
+import { getModuleGuide, type MediaItem, type ModuleDefinition, type ModuleDraft, type RatingModuleId } from '../lib/modules';
 import { BookCover } from './BookCover';
 import { MiniCawpileStrip } from './CawpileRail';
-import { AlertIcon, ArrowRightIcon, PlayIcon, SealCheckIcon } from './Icons';
+import { AlertIcon, ArrowRightIcon, PlayIcon, PlusIcon, SealCheckIcon } from './Icons';
+import { ModuleSwitcher } from './ModuleSwitcher';
 
 interface ToRateViewProps {
+  enabledModules: ModuleDefinition[];
+  activeModule: ModuleDefinition;
+  queueCounts: Record<RatingModuleId, number>;
   connection: ConnectionSettings | null;
-  isDemo: boolean;
-  items: ReadingHistoryItem[];
-  drafts: Record<number, CawpileDraft>;
+  statusLabel: string;
+  isLive: boolean;
+  items: MediaItem[];
+  drafts: Record<string, ModuleDraft>;
   errorMessage: string | null;
-  onStartRating: (item: ReadingHistoryItem) => void;
+  canManualAdd: boolean;
+  onSelectModule: (id: RatingModuleId) => void;
+  onOpenAdd: () => void;
+  onStartRating: (item: MediaItem) => void;
   onOpenServer: () => void;
   onOpenHistory: () => void;
 }
 
 export const ToRateView: React.FC<ToRateViewProps> = ({
+  enabledModules,
+  activeModule,
+  queueCounts,
   connection,
-  isDemo,
+  statusLabel,
+  isLive,
   items,
   drafts,
   errorMessage,
+  canManualAdd,
+  onSelectModule,
+  onOpenAdd,
   onStartRating,
   onOpenServer,
   onOpenHistory,
 }) => {
+  const getDraft = (item: MediaItem) => drafts[`${item.moduleId}::${item.id}`];
+
   const draftItems = items
-    .filter((i) => drafts[i.id])
-    .sort((a, b) => (drafts[b.id]?.updatedAt ?? '').localeCompare(drafts[a.id]?.updatedAt ?? ''));
-  const unratedItems = items.filter((i) => !drafts[i.id] && !i.cawpile && effectiveStars(i) === null);
-  const starsOnlyItems = items.filter((i) => !drafts[i.id] && !i.cawpile && effectiveStars(i) !== null);
+    .filter((i) => Boolean(getDraft(i)))
+    .sort((a, b) => (getDraft(b)?.updatedAt ?? '').localeCompare(getDraft(a)?.updatedAt ?? ''));
+  const unratedItems = items.filter((i) => !getDraft(i) && !i.rating && i.existingStars === null);
+  const starsOnlyItems = items.filter((i) => !getDraft(i) && !i.rating && i.existingStars !== null);
   const featured = draftItems[0] ?? unratedItems[0] ?? starsOnlyItems[0] ?? null;
   const otherDrafts = draftItems.filter((i) => i.id !== featured?.id);
   const remainingUnrated = unratedItems.filter((i) => i.id !== featured?.id);
   const upgrades = starsOnlyItems.filter((i) => i.id !== featured?.id);
 
-  const featuredDraft = featured ? drafts[featured.id] : undefined;
+  const featuredDraft = featured ? getDraft(featured) : undefined;
   const featuredCta = featuredDraft
-    ? `Resume at ${getSlotName(featuredDraft.currentSlot, featuredDraft.variant)}`
-    : featured && !featured.cawpile && effectiveStars(featured) !== null
+    ? `Resume at ${getModuleGuide(activeModule, featuredDraft.variantId, featuredDraft.currentSlot).name}`
+    : featured && !featured.rating && featured.existingStars !== null
       ? 'Upgrade with CAWPILE'
       : 'Start CAWPILE Rating';
 
@@ -49,11 +66,31 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
     <div>
       <div className="page-header">
         <h1 className="page-title">To Rate</h1>
-        <button type="button" className="status-pill" onClick={onOpenServer}>
-          <span className={`status-dot ${isDemo ? '' : 'live'}`} />
-          {isDemo ? 'Demo Library' : 'BookOrbit Live'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {canManualAdd && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenAdd}
+              aria-label={`Add ${activeModule.itemNounSingular}`}
+              title={`Add ${activeModule.itemNounSingular}`}
+            >
+              <PlusIcon size={18} />
+            </button>
+          )}
+          <button type="button" className="status-pill" onClick={onOpenServer}>
+            <span className={`status-dot ${isLive ? 'live' : ''}`} />
+            {statusLabel}
+          </button>
+        </div>
       </div>
+
+      <ModuleSwitcher
+        modules={enabledModules}
+        activeModuleId={activeModule.id}
+        queueCounts={queueCounts}
+        onSelect={onSelectModule}
+      />
 
       {errorMessage && (
         <div className="banner error" role="alert">
@@ -67,27 +104,25 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
           <div className="hero-book-row">
             <BookCover item={featured} connection={connection} width={78} height={114} radius={9} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <h2 className="hero-book-title">{featured.title || 'Untitled Book'}</h2>
-              <p className="hero-book-author">{featured.authors.join(', ') || 'Unknown Author'}</p>
+              <h2 className="hero-book-title">{featured.title}</h2>
+              <p className="hero-book-author">{featured.subtitle}</p>
               <div className="chip-row">
                 {featuredDraft && (
                   <span className="meta-chip accent">
                     {Object.keys(featuredDraft.scores).length}/7 saved
                   </span>
                 )}
-                {!featuredDraft && effectiveStars(featured) !== null && (
+                {!featuredDraft && featured.existingStars !== null && (
                   <span className="meta-chip accent">
-                    {formatStars(effectiveStars(featured)!)} stars only
+                    {formatStars(featured.existingStars)} stars only
                   </span>
                 )}
-                {formatFinishedDate(featured.endedOn) && (
-                  <span className="meta-chip">{formatFinishedDate(featured.endedOn)}</span>
+                {formatFinishedDate(featured.completedOn) && (
+                  <span className="meta-chip">{formatFinishedDate(featured.completedOn)}</span>
                 )}
-                {featured.pageCount && featured.pageCount > 0 ? (
-                  <span className="meta-chip">{featured.pageCount} pp</span>
-                ) : featured.format === 'audiobook' ? (
-                  <span className="meta-chip">Audio</span>
-                ) : null}
+                {featured.metadataChips.slice(0, 2).map((chip) => (
+                  <span key={chip} className="meta-chip">{chip}</span>
+                ))}
               </div>
             </div>
           </div>
@@ -110,18 +145,25 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
           <div style={{ color: 'var(--teal)', display: 'inline-flex', marginBottom: 10 }}>
             <SealCheckIcon size={46} />
           </div>
-          <h2 style={{ margin: '0 0 6px', fontSize: '1.25rem' }}>Every finished book is rated</h2>
+          <h2 style={{ margin: '0 0 6px', fontSize: '1.25rem' }}>Every finished {activeModule.itemNounSingular} is rated</h2>
           <p style={{ margin: '0 0 18px', color: 'var(--secondary-ink)' }}>
             You're all caught up. You can revisit or change any rating in History.
           </p>
-          <button
-            type="button"
-            className="btn-primary"
-            style={{ width: 'auto', padding: '0 22px', background: 'var(--cobalt-solid)' }}
-            onClick={onOpenHistory}
-          >
-            Browse History
-          </button>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {canManualAdd && (
+              <button type="button" className="btn-primary" style={{ width: 'auto', padding: '0 22px' }} onClick={onOpenAdd}>
+                Add {activeModule.itemNounSingular.charAt(0).toUpperCase() + activeModule.itemNounSingular.slice(1)}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ width: 'auto', padding: '0 22px', background: 'var(--cobalt-solid)' }}
+              onClick={onOpenHistory}
+            >
+              Browse History
+            </button>
+          </div>
         </section>
       )}
 
@@ -131,13 +173,13 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
             <h2 className="section-title">Saved Drafts</h2>
             <span className="section-count">{otherDrafts.length}</span>
           </div>
-          <div className="stack-list">
+          <div className="queue-grid">
             {otherDrafts.map((item) => (
               <QueueRow
                 key={item.id}
                 item={item}
                 connection={connection}
-                badge={`${Object.keys(drafts[item.id]?.scores ?? {}).length}/7`}
+                badge={`${Object.keys(getDraft(item)?.scores ?? {}).length}/7`}
                 coral
                 onClick={() => onStartRating(item)}
               />
@@ -152,7 +194,7 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
             <h2 className="section-title">Finished Recently</h2>
             <span className="section-count">{remainingUnrated.length}</span>
           </div>
-          <div className="stack-list">
+          <div className="queue-grid">
             {remainingUnrated.map((item) => (
               <QueueRow
                 key={item.id}
@@ -172,13 +214,13 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
             <h2 className="section-title">Upgrade Stars to CAWPILE</h2>
             <span className="section-count">{upgrades.length}</span>
           </div>
-          <div className="stack-list">
+          <div className="queue-grid">
             {upgrades.map((item) => (
               <QueueRow
                 key={item.id}
                 item={item}
                 connection={connection}
-                stars={effectiveStars(item) ?? 0}
+                stars={item.existingStars ?? 0}
                 coral
                 onClick={() => onStartRating(item)}
               />
@@ -191,21 +233,23 @@ export const ToRateView: React.FC<ToRateViewProps> = ({
 };
 
 const QueueRow: React.FC<{
-  item: ReadingHistoryItem;
+  item: MediaItem;
   connection: ConnectionSettings | null;
   badge?: string;
   stars?: number;
   coral?: boolean;
   onClick: () => void;
 }> = ({ item, connection, badge, stars, coral, onClick }) => {
-  const finished = formatFinishedDate(item.endedOn);
-  const sub = finished ? `${item.authors.join(', ') || 'Unknown Author'} · ${finished}` : item.authors.join(', ') || 'Unknown Author';
+  const finished = formatFinishedDate(item.completedOn);
   return (
     <button type="button" className="zine-card queue-row" onClick={onClick}>
       <BookCover item={item} connection={connection} width={46} height={68} radius={7} />
       <div className="queue-row-text">
-        <div className="queue-row-title">{item.title || 'Untitled Book'}</div>
-        <div className="queue-row-sub">{sub}</div>
+        <div className="queue-row-title">{item.title}</div>
+        <div className="queue-row-sub">{item.subtitle}</div>
+        {finished && (
+          <div style={{ fontSize: '0.75rem', color: 'var(--secondary-ink)', marginTop: 1 }}>{finished}</div>
+        )}
       </div>
       <span className={`pill-tag ${coral ? 'coral' : ''}`}>
         {stars !== undefined ? (
