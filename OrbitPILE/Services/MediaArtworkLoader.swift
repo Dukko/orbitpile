@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageIO
 import UIKit
 
 actor MediaArtworkLoader {
@@ -11,6 +12,7 @@ actor MediaArtworkLoader {
     private var gameURLCache: [String: String] = [:]
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private var lookupLoaded = false
+    private var didSchedulePrune = false
 
     init(directoryURL: URL? = nil) {
         let base: URL
@@ -23,7 +25,25 @@ actor MediaArtworkLoader {
         }
         self.cacheDirectory = base
         self.lookupFileURL = base.appendingPathComponent("game-artwork-urls.json")
+        self.memoryCache.countLimit = 120
+        self.memoryCache.totalCostLimit = 32 * 1024 * 1024
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    }
+
+    static func decodeDownsampledImage(from data: Data, maxPixelSize: Int = 360) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) {
+            let thumbOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+                return UIImage(cgImage: cgImage)
+            }
+        }
+        return UIImage(data: data)
     }
 
     func loadBookOrbitCover(client: BookOrbitClient, bookId: Int, coverVersion: String?) async -> UIImage? {
@@ -163,31 +183,71 @@ actor MediaArtworkLoader {
     // MARK: - Memory & Disk Cache
 
     private func cachedImage(for key: String) -> UIImage? {
+        scheduleDiskPruneIfNeeded()
         if let mem = memoryCache.object(forKey: key as NSString) {
             return mem
         }
         let path = fileURL(for: key)
-        guard let data = try? Data(contentsOf: path), let image = UIImage(data: data) else {
+        guard let data = try? Data(contentsOf: path),
+              let image = Self.decodeDownsampledImage(from: data)
+        else {
             return nil
         }
-        memoryCache.setObject(image, forKey: key as NSString)
+        storeInMemory(image, for: key)
         return image
     }
 
     private func fetchAndStore(request: URLRequest, key: String) async -> UIImage? {
+        scheduleDiskPruneIfNeeded()
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode),
-                  let image = UIImage(data: data)
+                  let image = Self.decodeDownsampledImage(from: data)
             else {
                 return nil
             }
-            memoryCache.setObject(image, forKey: key as NSString)
+            storeInMemory(image, for: key)
             try? data.write(to: fileURL(for: key), options: [.atomic])
             return image
         } catch {
             return nil
+        }
+    }
+
+    private func storeInMemory(_ image: UIImage, for key: String) {
+        let cost: Int
+        if let cgImage = image.cgImage {
+            cost = cgImage.bytesPerRow * cgImage.height
+        } else {
+            cost = Int(image.size.width * image.size.height * 4)
+        }
+        memoryCache.setObject(image, forKey: key as NSString, cost: cost)
+    }
+
+    private func scheduleDiskPruneIfNeeded() {
+        guard !didSchedulePrune else { return }
+        didSchedulePrune = true
+        let dir = cacheDirectory
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            guard let urls = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return
+            }
+            let imageFiles = urls.filter { $0.pathExtension == "img" }
+            guard imageFiles.count > 400 else { return }
+            let sorted = imageFiles.sorted { lhs, rhs in
+                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lDate < rDate
+            }
+            for victim in sorted.prefix(imageFiles.count - 300) {
+                try? fm.removeItem(at: victim)
+            }
         }
     }
 

@@ -458,6 +458,21 @@ final class RefractClientTests: XCTestCase {
         XCTAssertEqual(reloadedCache.loadRefract()?.etag, #"W/"e1""#)
     }
 
+    func testMediaArtworkDownsamplingCapsPixelDimensions() {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 1200), format: format)
+        let jpeg = renderer.jpegData(withCompressionQuality: 0.7) { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 800, height: 1200))
+        }
+        let downsampled = MediaArtworkLoader.decodeDownsampledImage(from: jpeg, maxPixelSize: 360)
+        XCTAssertNotNil(downsampled?.cgImage)
+        if let cg = downsampled?.cgImage {
+            XCTAssertLessThanOrEqual(max(cg.width, cg.height), 360)
+        }
+    }
+
     func testProblemErrors401And403() async {
         RefractMockProtocol.handler = { req in
             let resp = HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!
