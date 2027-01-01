@@ -19,6 +19,7 @@ final class DraftStoreTests: XCTestCase {
         )
 
         store.save(draft)
+        store.flush()
 
         let reloaded = DraftStore(directoryURL: tempDir)
         let loaded = reloaded.draft(for: 77)
@@ -29,6 +30,7 @@ final class DraftStoreTests: XCTestCase {
         XCTAssertEqual(loaded?.scores[.a], 8)
 
         reloaded.remove(attemptId: 77)
+        reloaded.flush()
         XCTAssertNil(DraftStore(directoryURL: tempDir).draft(for: 77))
     }
 }

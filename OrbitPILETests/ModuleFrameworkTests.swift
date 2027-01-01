@@ -178,10 +178,11 @@ final class ModuleFrameworkTests: XCTestCase {
             }
         }
 
+        let localStore = LocalModuleStore(directoryURL: dir)
         let state = AppState(
             keychain: MemoryKeychain(),
             draftStore: DraftStore(directoryURL: dir),
-            localModuleStore: LocalModuleStore(directoryURL: dir),
+            localModuleStore: localStore,
             moduleDraftStore: ModuleDraftStore(directoryURL: dir),
             defaults: defaults
         )
@@ -230,6 +231,7 @@ final class ModuleFrameworkTests: XCTestCase {
         }
 
         // Persistence check with a fresh AppState instance
+        localStore.flush()
         let reloaded = AppState(
             keychain: MemoryKeychain(),
             draftStore: DraftStore(directoryURL: dir),

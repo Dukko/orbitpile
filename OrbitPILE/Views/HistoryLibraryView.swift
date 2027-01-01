@@ -36,14 +36,15 @@ struct HistoryLibraryView: View {
     }
 
     private var availableFilters: [HistoryFilter] {
-        if appState.activeStarsOnlyItems.isEmpty && !appState.activeItems.contains(where: \.isStarsOnly) {
+        if !appState.activeItems.contains(where: \.isStarsOnly) {
             return [.all, .structured, .unrated]
         }
         return HistoryFilter.allCases
     }
 
     private var filteredItems: [MediaItem] {
-        appState.activeItems.filter { item in
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return appState.activeItems.filter { item in
             let matchesFilter: Bool
             switch filter {
             case .all: matchesFilter = true
@@ -52,19 +53,10 @@ struct HistoryLibraryView: View {
             case .starsOnly: matchesFilter = item.isStarsOnly
             }
             guard matchesFilter else { return false }
-
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !query.isEmpty else { return true }
             return item.displayTitle.lowercased().contains(query)
                 || item.displaySubtitle.lowercased().contains(query)
         }
-    }
-
-    private var resolvedInlineItem: MediaItem? {
-        if let id = selectedInlineItemID, let match = filteredItems.first(where: { $0.id == id }) {
-            return match
-        }
-        return filteredItems.first
     }
 
     var body: some View {
@@ -96,18 +88,20 @@ struct HistoryLibraryView: View {
 
     private func inlineSplitView(totalWidth: CGFloat) -> some View {
         let listWidth = min(400, totalWidth * 0.44)
+        let items = filteredItems
+        let selectedItem = selectedInlineItemID.flatMap { id in items.first(where: { $0.id == id }) } ?? items.first
 
         return HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     filterPicker
 
-                    if filteredItems.isEmpty {
+                    if items.isEmpty {
                         emptyState
                     } else {
                         LazyVStack(spacing: 10) {
-                            ForEach(filteredItems) { item in
-                                let isSelected = resolvedInlineItem?.id == item.id
+                            ForEach(items) { item in
+                                let isSelected = selectedItem?.id == item.id
                                 Button {
                                     HapticEngine.stepTick(enabled: appState.hapticsEnabled)
                                     selectedInlineItemID = item.id
@@ -130,7 +124,7 @@ struct HistoryLibraryView: View {
                 .frame(width: 1)
 
             Group {
-                if let item = resolvedInlineItem {
+                if let item = selectedItem {
                     MediaRatingDetailContent(appState: appState, item: item)
                         .id(item.id)
                 } else {
@@ -151,7 +145,8 @@ struct HistoryLibraryView: View {
     }
 
     private var singleColumnList: some View {
-        ScrollView {
+        let items = filteredItems
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if appState.enabledModules.count > 1 && !isRegular {
                     ModuleSwitcherBar(appState: appState)
@@ -159,11 +154,11 @@ struct HistoryLibraryView: View {
 
                 filterPicker
 
-                if filteredItems.isEmpty {
+                if items.isEmpty {
                     emptyState
                 } else {
                     LazyVStack(spacing: 10) {
-                        ForEach(filteredItems) { item in
+                        ForEach(items) { item in
                             Button {
                                 selectedSheetItem = item
                             } label: {

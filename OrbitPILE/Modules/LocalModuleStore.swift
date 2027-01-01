@@ -5,6 +5,8 @@ final class LocalModuleStore: @unchecked Sendable {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let lock = NSLock()
+    private let writeQueue = DispatchQueue(label: "com.dukko.orbitpile.local-module-store", qos: .utility)
+    private var cached: [String: [MediaItem]]?
 
     init(directoryURL: URL? = nil, filename: String = "orbitpile-module-libraries.json") {
         let baseDirectory = Self.resolveDirectory(directoryURL)
@@ -13,7 +15,6 @@ final class LocalModuleStore: @unchecked Sendable {
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         self.encoder = encoder
 
         let decoder = JSONDecoder()
@@ -29,28 +30,50 @@ final class LocalModuleStore: @unchecked Sendable {
 
     func saveItems(_ items: [MediaItem], for moduleID: String) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
         all[moduleID] = items
-        writeAllLocked(all)
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
     }
 
     func removeModule(_ moduleID: String) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
-        guard all.removeValue(forKey: moduleID) != nil else { return }
-        writeAllLocked(all)
+        guard all.removeValue(forKey: moduleID) != nil else {
+            lock.unlock()
+            return
+        }
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
+    }
+
+    func flush() {
+        writeQueue.sync {}
     }
 
     private func readAllLocked() -> [String: [MediaItem]] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
-        return (try? decoder.decode([String: [MediaItem]].self, from: data)) ?? [:]
+        if let cached { return cached }
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? decoder.decode([String: [MediaItem]].self, from: data)
+        else {
+            cached = [:]
+            return [:]
+        }
+        cached = decoded
+        return decoded
     }
 
-    private func writeAllLocked(_ all: [String: [MediaItem]]) {
-        guard let data = try? encoder.encode(all) else { return }
-        try? data.write(to: fileURL, options: [.atomic])
+    private func scheduleWrite(_ all: [String: [MediaItem]]) {
+        let url = fileURL
+        let encoder = self.encoder
+        writeQueue.async {
+            guard let data = try? encoder.encode(all) else { return }
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 
     fileprivate static func resolveDirectory(_ override: URL?) -> URL {
@@ -66,6 +89,8 @@ final class ModuleDraftStore: @unchecked Sendable {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let lock = NSLock()
+    private let writeQueue = DispatchQueue(label: "com.dukko.orbitpile.module-draft-store", qos: .utility)
+    private var cached: [String: ModuleDraft]?
 
     init(directoryURL: URL? = nil, filename: String = "orbitpile-module-drafts.json") {
         let baseDirectory = LocalModuleStore.resolveDirectory(directoryURL)
@@ -74,7 +99,6 @@ final class ModuleDraftStore: @unchecked Sendable {
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         self.encoder = encoder
 
         let decoder = JSONDecoder()
@@ -90,40 +114,67 @@ final class ModuleDraftStore: @unchecked Sendable {
 
     func save(_ draft: ModuleDraft) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
         all[draft.id] = draft
-        writeAllLocked(all)
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
     }
 
     func remove(moduleID: String, itemID: String) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
-        guard all.removeValue(forKey: ModuleDraft.key(moduleID: moduleID, itemID: itemID)) != nil else { return }
-        writeAllLocked(all)
+        guard all.removeValue(forKey: ModuleDraft.key(moduleID: moduleID, itemID: itemID)) != nil else {
+            lock.unlock()
+            return
+        }
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
     }
 
     func removeAll(for moduleID: String) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
         let keysToRemove = all.filter { $0.value.moduleID == moduleID }.map(\.key)
-        guard !keysToRemove.isEmpty else { return }
+        guard !keysToRemove.isEmpty else {
+            lock.unlock()
+            return
+        }
         for key in keysToRemove {
             all.removeValue(forKey: key)
         }
-        writeAllLocked(all)
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
+    }
+
+    func flush() {
+        writeQueue.sync {}
     }
 
     private func readAllLocked() -> [String: ModuleDraft] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
-        return (try? decoder.decode([String: ModuleDraft].self, from: data)) ?? [:]
+        if let cached { return cached }
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? decoder.decode([String: ModuleDraft].self, from: data)
+        else {
+            cached = [:]
+            return [:]
+        }
+        cached = decoded
+        return decoded
     }
 
-    private func writeAllLocked(_ all: [String: ModuleDraft]) {
-        guard let data = try? encoder.encode(all) else { return }
-        try? data.write(to: fileURL, options: [.atomic])
+    private func scheduleWrite(_ all: [String: ModuleDraft]) {
+        let url = fileURL
+        let encoder = self.encoder
+        writeQueue.async {
+            guard let data = try? encoder.encode(all) else { return }
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 }
 
@@ -132,6 +183,8 @@ final class LocalBreakdownStore: @unchecked Sendable {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let lock = NSLock()
+    private let writeQueue = DispatchQueue(label: "com.dukko.orbitpile.breakdown-store", qos: .utility)
+    private var cached: [String: ModuleRating]?
 
     init(directoryURL: URL? = nil, filename: String = "orbitpile-refract-breakdowns.json") {
         let baseDirectory = LocalModuleStore.resolveDirectory(directoryURL)
@@ -140,7 +193,6 @@ final class LocalBreakdownStore: @unchecked Sendable {
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         self.encoder = encoder
 
         let decoder = JSONDecoder()
@@ -160,28 +212,50 @@ final class LocalBreakdownStore: @unchecked Sendable {
 
     func save(_ rating: ModuleRating, moduleID: String, refractID: String) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
         all[Self.key(moduleID: moduleID, refractID: refractID)] = rating
-        writeAllLocked(all)
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
     }
 
     func remove(moduleID: String, refractID: String) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readAllLocked()
-        guard all.removeValue(forKey: Self.key(moduleID: moduleID, refractID: refractID)) != nil else { return }
-        writeAllLocked(all)
+        guard all.removeValue(forKey: Self.key(moduleID: moduleID, refractID: refractID)) != nil else {
+            lock.unlock()
+            return
+        }
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
+    }
+
+    func flush() {
+        writeQueue.sync {}
     }
 
     private func readAllLocked() -> [String: ModuleRating] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
-        return (try? decoder.decode([String: ModuleRating].self, from: data)) ?? [:]
+        if let cached { return cached }
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? decoder.decode([String: ModuleRating].self, from: data)
+        else {
+            cached = [:]
+            return [:]
+        }
+        cached = decoded
+        return decoded
     }
 
-    private func writeAllLocked(_ all: [String: ModuleRating]) {
-        guard let data = try? encoder.encode(all) else { return }
-        try? data.write(to: fileURL, options: [.atomic])
+    private func scheduleWrite(_ all: [String: ModuleRating]) {
+        let url = fileURL
+        let encoder = self.encoder
+        writeQueue.async {
+            guard let data = try? encoder.encode(all) else { return }
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 }
 
@@ -203,6 +277,8 @@ final class LiveLibraryCache: @unchecked Sendable {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let lock = NSLock()
+    private let writeQueue = DispatchQueue(label: "com.dukko.orbitpile.live-cache", qos: .utility)
+    private var cached: Snapshot?
     let ttlSeconds: TimeInterval
 
     init(
@@ -242,22 +318,26 @@ final class LiveLibraryCache: @unchecked Sendable {
 
     func saveBookOrbit(items: [ReadingHistoryItem], baseURL: String, syncedAt: Date = Date()) {
         lock.lock()
-        defer { lock.unlock() }
         var snapshot = readLocked()
         snapshot.bookOrbitBaseURL = baseURL
         snapshot.bookOrbitItems = items
         snapshot.bookOrbitSyncedAt = syncedAt
-        writeLocked(snapshot)
+        cached = snapshot
+        let toWrite = snapshot
+        lock.unlock()
+        scheduleWrite(toWrite)
     }
 
     func clearBookOrbit() {
         lock.lock()
-        defer { lock.unlock() }
         var snapshot = readLocked()
         snapshot.bookOrbitBaseURL = nil
         snapshot.bookOrbitItems = []
         snapshot.bookOrbitSyncedAt = nil
-        writeLocked(snapshot)
+        cached = snapshot
+        let toWrite = snapshot
+        lock.unlock()
+        scheduleWrite(toWrite)
     }
 
     func loadRefract() -> (movies: [MediaItem], games: [MediaItem], syncedAt: Date, etag: String?)? {
@@ -278,35 +358,55 @@ final class LiveLibraryCache: @unchecked Sendable {
         etag: String? = nil
     ) {
         lock.lock()
-        defer { lock.unlock() }
         var snapshot = readLocked()
         snapshot.refractUsername = username
         snapshot.refractMovies = movies
         snapshot.refractGames = games
         snapshot.refractSyncedAt = syncedAt
         snapshot.refractETag = etag
-        writeLocked(snapshot)
+        cached = snapshot
+        let toWrite = snapshot
+        lock.unlock()
+        scheduleWrite(toWrite)
     }
 
     func clearRefract() {
         lock.lock()
-        defer { lock.unlock() }
         var snapshot = readLocked()
         snapshot.refractUsername = nil
         snapshot.refractMovies = []
         snapshot.refractGames = []
         snapshot.refractSyncedAt = nil
         snapshot.refractETag = nil
-        writeLocked(snapshot)
+        cached = snapshot
+        let toWrite = snapshot
+        lock.unlock()
+        scheduleWrite(toWrite)
+    }
+
+    func flush() {
+        writeQueue.sync {}
     }
 
     private func readLocked() -> Snapshot {
-        guard let data = try? Data(contentsOf: fileURL) else { return Snapshot() }
-        return (try? decoder.decode(Snapshot.self, from: data)) ?? Snapshot()
+        if let cached { return cached }
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? decoder.decode(Snapshot.self, from: data)
+        else {
+            let empty = Snapshot()
+            cached = empty
+            return empty
+        }
+        cached = decoded
+        return decoded
     }
 
-    private func writeLocked(_ snapshot: Snapshot) {
-        guard let data = try? encoder.encode(snapshot) else { return }
-        try? data.write(to: fileURL, options: [.atomic])
+    private func scheduleWrite(_ snapshot: Snapshot) {
+        let url = fileURL
+        let encoder = self.encoder
+        writeQueue.async {
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 }

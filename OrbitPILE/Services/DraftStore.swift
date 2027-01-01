@@ -5,6 +5,8 @@ final class DraftStore: @unchecked Sendable {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let lock = NSLock()
+    private let writeQueue = DispatchQueue(label: "com.dukko.orbitpile.draft-store", qos: .utility)
+    private var cached: [Int: CawpileDraft]?
 
     init(directoryURL: URL? = nil, filename: String = "orbitpile-drafts.json") {
         let baseDirectory: URL
@@ -20,7 +22,6 @@ final class DraftStore: @unchecked Sendable {
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         self.encoder = encoder
 
         let decoder = JSONDecoder()
@@ -40,29 +41,47 @@ final class DraftStore: @unchecked Sendable {
 
     func save(_ draft: CawpileDraft) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readDictionaryLocked()
         all[draft.attemptId] = draft
-        writeDictionaryLocked(all)
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
     }
 
     func remove(attemptId: Int) {
         lock.lock()
-        defer { lock.unlock() }
         var all = readDictionaryLocked()
-        guard all.removeValue(forKey: attemptId) != nil else { return }
-        writeDictionaryLocked(all)
+        guard all.removeValue(forKey: attemptId) != nil else {
+            lock.unlock()
+            return
+        }
+        cached = all
+        let snapshot = all
+        lock.unlock()
+        scheduleWrite(snapshot)
     }
 
     func clearAll() {
         lock.lock()
-        defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: fileURL)
+        cached = [:]
+        lock.unlock()
+        let url = fileURL
+        writeQueue.async {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func flush() {
+        writeQueue.sync {}
     }
 
     private func readDictionaryLocked() -> [Int: CawpileDraft] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
-        guard let decoded = try? decoder.decode([String: CawpileDraft].self, from: data) else {
+        if let cached { return cached }
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? decoder.decode([String: CawpileDraft].self, from: data)
+        else {
+            cached = [:]
             return [:]
         }
         var result: [Int: CawpileDraft] = [:]
@@ -71,12 +90,17 @@ final class DraftStore: @unchecked Sendable {
                 result[id] = value
             }
         }
+        cached = result
         return result
     }
 
-    private func writeDictionaryLocked(_ dict: [Int: CawpileDraft]) {
-        let stringKeyed = Dictionary(uniqueKeysWithValues: dict.map { (String($0.key), $0.value) })
-        guard let data = try? encoder.encode(stringKeyed) else { return }
-        try? data.write(to: fileURL, options: [.atomic])
+    private func scheduleWrite(_ dict: [Int: CawpileDraft]) {
+        let url = fileURL
+        let encoder = self.encoder
+        writeQueue.async {
+            let stringKeyed = Dictionary(uniqueKeysWithValues: dict.map { (String($0.key), $0.value) })
+            guard let data = try? encoder.encode(stringKeyed) else { return }
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 }

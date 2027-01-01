@@ -424,6 +424,40 @@ final class RefractClientTests: XCTestCase {
         XCTAssertEqual(second.etag, #"W/"cursor-abc""#)
     }
 
+    func testDraftStoreAndLiveCachePersistAcrossInstances() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orbitpile-store-io-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DraftStore(directoryURL: dir)
+        let draft = CawpileDraft(
+            attemptId: 99,
+            bookId: 5,
+            bookTitle: "Async Draft",
+            variant: .fiction,
+            scores: [.c: 8],
+            currentSlot: .a,
+            updatedAt: Date()
+        )
+        store.save(draft)
+        XCTAssertEqual(store.draft(for: 99)?.bookTitle, "Async Draft")
+        store.flush()
+
+        let reloadedDrafts = DraftStore(directoryURL: dir)
+        XCTAssertEqual(reloadedDrafts.draft(for: 99)?.scores[.c], 8)
+
+        let cache = LiveLibraryCache(directoryURL: dir)
+        let movie = MediaItem(id: "refract-movie-9", moduleID: "movies", title: "Cached Film", subtitle: "2026", refractID: "9")
+        cache.saveRefract(movies: [movie], games: [], username: "duccio", etag: #"W/"e1""#)
+        XCTAssertEqual(cache.loadRefract()?.etag, #"W/"e1""#)
+        cache.flush()
+
+        let reloadedCache = LiveLibraryCache(directoryURL: dir)
+        XCTAssertEqual(reloadedCache.loadRefract()?.movies.map(\.id), ["refract-movie-9"])
+        XCTAssertEqual(reloadedCache.loadRefract()?.etag, #"W/"e1""#)
+    }
+
     func testProblemErrors401And403() async {
         RefractMockProtocol.handler = { req in
             let resp = HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!
