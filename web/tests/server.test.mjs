@@ -236,6 +236,13 @@ test('game artwork endpoint queries Steam search, prefers vertical box art, and 
     const second = await (await fetch(`${proxyUrl}/api/artwork/game?title=hades!`)).json();
     assert.equal(second.url, first.url);
     assert.equal(searchCalls, 1, 'second lookup should be served from memory cache');
+
+    const [c1, c2] = await Promise.all([
+      fetch(`${proxyUrl}/api/artwork/game?title=Hades%20Two`).then((r) => r.json()),
+      fetch(`${proxyUrl}/api/artwork/game?title=hades%20two`).then((r) => r.json()),
+    ]);
+    assert.equal(c1.url, c2.url);
+    assert.equal(searchCalls, 2, 'concurrent lookups for the same title should share one Steam request');
   } finally {
     await close(proxy);
     await close(mockSteam);

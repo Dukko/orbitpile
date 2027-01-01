@@ -127,6 +127,8 @@ export function createServer(options = {}) {
   const steamSearchBaseUrl = normalizeBaseUrl(options.steamSearchBaseUrl ?? 'https://store.steampowered.com') ?? 'https://store.steampowered.com';
   const steamCdnBaseUrl = normalizeBaseUrl(options.steamCdnBaseUrl ?? 'https://shared.fastly.steamstatic.com') ?? 'https://shared.fastly.steamstatic.com';
   const artworkCache = new Map();
+  const inflightArtwork = new Map();
+  const ARTWORK_CACHE_LIMIT = 2000;
   const rawAllowCustom = options.allowCustomServer ?? process.env.ALLOW_CUSTOM_SERVER;
   const allowCustomServer =
     rawAllowCustom === undefined || rawAllowCustom === ''
@@ -182,44 +184,58 @@ export function createServer(options = {}) {
           return;
         }
 
-        let resolvedUrl = null;
-        try {
-          const searchUrl = new URL(`${steamSearchBaseUrl}/api/storesearch/`);
-          searchUrl.searchParams.set('term', rawTitle);
-          searchUrl.searchParams.set('l', 'english');
-          searchUrl.searchParams.set('cc', 'US');
-          const searchRes = await fetch(searchUrl, { headers: { accept: 'application/json' } });
-          if (searchRes.ok) {
-            const payload = await searchRes.json();
-            const items = Array.isArray(payload?.items) ? payload.items : [];
-            const best = items.find((it) => normalizeTitle(String(it?.name ?? '')) === cacheKey) ?? items[0];
-            if (best && best.id !== undefined && best.id !== null) {
-              const id = encodeURIComponent(String(best.id));
-              const candidates = [
-                `${steamCdnBaseUrl}/store_item_assets/steam/apps/${id}/library_600x900.jpg`,
-                `${steamCdnBaseUrl}/store_item_assets/steam/apps/${id}/header.jpg`,
-              ];
-              if (best.tiny_image && typeof best.tiny_image === 'string') {
-                candidates.push(best.tiny_image);
-              }
-              for (const candidate of candidates) {
-                try {
-                  const headRes = await fetch(candidate, { method: 'HEAD' });
-                  if (headRes.ok) {
-                    resolvedUrl = candidate;
-                    break;
+        let lookup = inflightArtwork.get(cacheKey);
+        if (!lookup) {
+          lookup = (async () => {
+            let resolvedUrl = null;
+            try {
+              const searchUrl = new URL(`${steamSearchBaseUrl}/api/storesearch/`);
+              searchUrl.searchParams.set('term', rawTitle);
+              searchUrl.searchParams.set('l', 'english');
+              searchUrl.searchParams.set('cc', 'US');
+              const searchRes = await fetch(searchUrl, { headers: { accept: 'application/json' } });
+              if (searchRes.ok) {
+                const payload = await searchRes.json();
+                const items = Array.isArray(payload?.items) ? payload.items : [];
+                const best = items.find((it) => normalizeTitle(String(it?.name ?? '')) === cacheKey) ?? items[0];
+                if (best && best.id !== undefined && best.id !== null) {
+                  const id = encodeURIComponent(String(best.id));
+                  const candidates = [
+                    `${steamCdnBaseUrl}/store_item_assets/steam/apps/${id}/library_600x900.jpg`,
+                    `${steamCdnBaseUrl}/store_item_assets/steam/apps/${id}/header.jpg`,
+                  ];
+                  if (best.tiny_image && typeof best.tiny_image === 'string') {
+                    candidates.push(best.tiny_image);
                   }
-                } catch {
-                  // try next candidate
+                  for (const candidate of candidates) {
+                    try {
+                      const headRes = await fetch(candidate, { method: 'HEAD' });
+                      if (headRes.ok) {
+                        resolvedUrl = candidate;
+                        break;
+                      }
+                    } catch {
+                      // try next candidate
+                    }
+                  }
                 }
               }
+            } catch {
+              // leave null on network error
             }
-          }
-        } catch {
-          // leave null on network error
+            if (artworkCache.size >= ARTWORK_CACHE_LIMIT) {
+              const oldest = artworkCache.keys().next().value;
+              if (oldest !== undefined) artworkCache.delete(oldest);
+            }
+            artworkCache.set(cacheKey, resolvedUrl);
+            return resolvedUrl;
+          })().finally(() => {
+            inflightArtwork.delete(cacheKey);
+          });
+          inflightArtwork.set(cacheKey, lookup);
         }
 
-        artworkCache.set(cacheKey, resolvedUrl);
+        const resolvedUrl = await lookup;
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'public, max-age=86400',

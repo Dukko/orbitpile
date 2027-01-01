@@ -193,6 +193,7 @@ export async function deleteCawpileRating(conn: ConnectionSettings, attemptId: n
 }
 
 const coverObjectUrls = new Map<string, string>();
+const COVER_OBJECT_URL_LIMIT = 300;
 
 export async function fetchCoverObjectUrl(
   conn: ConnectionSettings,
@@ -211,6 +212,14 @@ export async function fetchCoverObjectUrl(
     if (!res.ok) return null;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
+    if (coverObjectUrls.size >= COVER_OBJECT_URL_LIMIT) {
+      const oldestKey = coverObjectUrls.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldestUrl = coverObjectUrls.get(oldestKey);
+        coverObjectUrls.delete(oldestKey);
+        if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      }
+    }
     coverObjectUrls.set(key, url);
     return url;
   } catch {

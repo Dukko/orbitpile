@@ -108,7 +108,7 @@ export const BookCover: React.FC<BookCoverProps> = ({ item, connection, width = 
       }}
     >
       {showImage ? (
-        <img src={src!} alt="" onError={() => setImgFailed(true)} />
+        <img src={src!} alt="" loading="lazy" decoding="async" onError={() => setImgFailed(true)} />
       ) : (
         <>
           <span

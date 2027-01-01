@@ -100,26 +100,29 @@ export const RatingStudio: React.FC<RatingStudioProps> = ({
     persist(variantId, nextScores, slot);
   };
 
-  useEffect(() => {
+  const keydownHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keydownHandlerRef.current = (e: KeyboardEvent) => {
     if (didSave || step === 'reveal') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (/^[0-9]$/.test(e.key)) {
-        const val = e.key === '0' ? 10 : Number(e.key);
-        setSlotScore(step, val);
-        return;
-      }
-      const idx = CAWPILE_SLOTS.indexOf(step);
-      if (e.key === 'ArrowLeft' && idx > 0) {
-        jumpTo(CAWPILE_SLOTS[idx - 1]);
-      } else if ((e.key === 'ArrowRight' || e.key === 'Enter') && scores[step] !== undefined) {
-        goNext(step);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (/^[0-9]$/.test(e.key)) {
+      const val = e.key === '0' ? 10 : Number(e.key);
+      setSlotScore(step, val);
+      return;
+    }
+    const idx = CAWPILE_SLOTS.indexOf(step);
+    if (e.key === 'ArrowLeft' && idx > 0) {
+      jumpTo(CAWPILE_SLOTS[idx - 1]);
+    } else if ((e.key === 'ArrowRight' || e.key === 'Enter') && scores[step] !== undefined) {
+      goNext(step);
+    }
+  };
+
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => keydownHandlerRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   const onTouchStart = (e: React.TouchEvent) => {
     if ((e.target as HTMLElement).closest('.track-grid')) return;
