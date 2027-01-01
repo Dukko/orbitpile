@@ -60,6 +60,7 @@ final class AppState {
 
     private(set) var liveClient: BookOrbitClient?
     private(set) var refractClient: RefractClient?
+    private var refractETag: String?
     private let keychain: SecretStoring
     private let draftStore: DraftStore
     private let localModuleStore: LocalModuleStore
@@ -582,6 +583,7 @@ final class AppState {
             moduleItems[MoviesModulePlugin.moduleID] = cached.movies
             moduleItems[VideoGamesModulePlugin.moduleID] = cached.games
             refractLastSyncedAt = cached.syncedAt
+            refractETag = cached.etag
         } else {
             moduleItems[MoviesModulePlugin.moduleID] = []
             moduleItems[VideoGamesModulePlugin.moduleID] = []
@@ -631,6 +633,7 @@ final class AppState {
         refractErrorMessage = nil
         liveCache.clearRefract()
         refractLastSyncedAt = nil
+        refractETag = nil
         ensureLocalModuleLoaded(MoviesModulePlugin.moduleID)
         ensureLocalModuleLoaded(VideoGamesModulePlugin.moduleID)
         refractStatusMessage = "Disconnected from Refract. Movies and Games are using local libraries."
@@ -649,21 +652,45 @@ final class AppState {
         defer { isLoadingRefract = false }
 
         let saved = breakdownStore.loadAll()
+        let existingETag = refractETag
+        let hasCachedRefract = moduleItems[MoviesModulePlugin.moduleID] != nil
+            && moduleItems[VideoGamesModulePlugin.moduleID] != nil
+        let username = refractConnection?.username
         do {
-            let (loadedMovies, loadedGames) = try await Task {
+            if hasCachedRefract, let existingETag, !existingETag.isEmpty {
+                let head = try? await Task { try await client.checkChangesHead(etag: existingETag) }.value
+                if let head, !head.changed {
+                    let syncedAt = Date()
+                    refractLastSyncedAt = syncedAt
+                    refractETag = head.etag ?? existingETag
+                    liveCache.saveRefract(
+                        movies: moduleItems[MoviesModulePlugin.moduleID] ?? [],
+                        games: moduleItems[VideoGamesModulePlugin.moduleID] ?? [],
+                        username: username,
+                        syncedAt: syncedAt,
+                        etag: refractETag
+                    )
+                    return
+                }
+            }
+
+            let (loadedMovies, loadedGames, freshETag) = try await Task {
                 async let movies = client.fetchCompletedMovies(savedBreakdowns: saved)
                 async let games = client.fetchRecentlyPlayedGames(savedBreakdowns: saved)
-                return try await (movies, games)
+                async let head = try? client.checkChangesHead(etag: nil)
+                return (try await movies, try await games, await head?.etag)
             }.value
             let syncedAt = Date()
             moduleItems[MoviesModulePlugin.moduleID] = loadedMovies
             moduleItems[VideoGamesModulePlugin.moduleID] = loadedGames
             refractLastSyncedAt = syncedAt
+            refractETag = freshETag
             liveCache.saveRefract(
                 movies: loadedMovies,
                 games: loadedGames,
-                username: refractConnection?.username,
-                syncedAt: syncedAt
+                username: username,
+                syncedAt: syncedAt,
+                etag: freshETag
             )
         } catch is CancellationError {
             return
@@ -956,7 +983,8 @@ final class AppState {
             movies: moduleItems[MoviesModulePlugin.moduleID] ?? [],
             games: moduleItems[VideoGamesModulePlugin.moduleID] ?? [],
             username: refractConnection?.username,
-            syncedAt: refractLastSyncedAt ?? Date()
+            syncedAt: refractLastSyncedAt ?? Date(),
+            etag: refractETag
         )
     }
 

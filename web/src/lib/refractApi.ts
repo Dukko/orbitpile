@@ -75,6 +75,20 @@ export async function fetchRefractMe(conn: Pick<RefractConnectionSettings, 'auth
   return (await res.json()) as RefractMember;
 }
 
+export async function checkRefractChangesHead(
+  conn: Pick<RefractConnectionSettings, 'authKind' | 'token'>,
+  etag?: string | null
+): Promise<{ changed: boolean; etag: string | null }> {
+  const headers: Record<string, string> = { ...(buildHeaders(conn) as Record<string, string>) };
+  if (etag) headers['If-None-Match'] = etag;
+  const res = await fetch('/api/refract/changes/head', { headers });
+  if (res.status === 304) {
+    return { changed: false, etag: res.headers.get('etag') ?? etag ?? null };
+  }
+  if (!res.ok) throw await parseError(res);
+  return { changed: true, etag: res.headers.get('etag') };
+}
+
 interface RefractMovieLibraryItem {
   is_anime?: boolean;
   ids: { refract: string; imdb?: string | null };
@@ -112,63 +126,78 @@ export async function fetchRefractMovies(
   conn: RefractConnectionSettings,
   savedBreakdowns: Record<string, ModuleRating>
 ): Promise<MediaItem[]> {
-  const allMovies: RefractMovieLibraryItem[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < 15; page += 1) {
-    const qs = new URLSearchParams({ type: 'movie', status: 'completed', limit: '200' });
-    if (cursor) qs.set('cursor', cursor);
-    const libRes = await fetch(`/api/refract/library?${qs.toString()}`, {
-      headers: buildHeaders(conn),
-    });
-    if (!libRes.ok) throw await parseError(libRes);
-    const libPage = (await libRes.json()) as RefractLibraryPage;
-    allMovies.push(...libPage.data);
-    if (libPage.has_more && libPage.next_cursor) cursor = libPage.next_cursor;
-    else break;
-  }
+  const fetchMovies = async (): Promise<RefractMovieLibraryItem[]> => {
+    const out: RefractMovieLibraryItem[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 15; page += 1) {
+      const qs = new URLSearchParams({ type: 'movie', status: 'completed', limit: '200' });
+      if (cursor) qs.set('cursor', cursor);
+      const libRes = await fetch(`/api/refract/library?${qs.toString()}`, {
+        headers: buildHeaders(conn),
+      });
+      if (!libRes.ok) throw await parseError(libRes);
+      const libPage = (await libRes.json()) as RefractLibraryPage;
+      out.push(...libPage.data);
+      if (libPage.has_more && libPage.next_cursor) cursor = libPage.next_cursor;
+      else break;
+    }
+    return out;
+  };
 
-  const watchedDates: Record<string, string> = {};
-  let historyCursor: string | null = null;
-  try {
-    for (let page = 0; page < 10; page += 1) {
-      const qs = new URLSearchParams({ limit: '200' });
-      if (historyCursor) qs.set('cursor', historyCursor);
-      const histRes = await fetch(`/api/refract/history/movies?${qs.toString()}`, { headers: buildHeaders(conn) });
-      if (!histRes.ok) break;
-      const histPage = (await histRes.json()) as RefractHistoryPage;
-      for (const play of histPage.data) {
-        const id = play.movie?.ids?.refract;
-        const local = play.watched_at?.local;
-        if (id && local && (!watchedDates[id] || local > watchedDates[id])) {
-          watchedDates[id] = local;
+  const fetchWatchedDates = async (): Promise<Record<string, string>> => {
+    const out: Record<string, string> = {};
+    let historyCursor: string | null = null;
+    try {
+      for (let page = 0; page < 10; page += 1) {
+        const qs = new URLSearchParams({ limit: '200' });
+        if (historyCursor) qs.set('cursor', historyCursor);
+        const histRes = await fetch(`/api/refract/history/movies?${qs.toString()}`, { headers: buildHeaders(conn) });
+        if (!histRes.ok) break;
+        const histPage = (await histRes.json()) as RefractHistoryPage;
+        for (const play of histPage.data) {
+          const id = play.movie?.ids?.refract;
+          const local = play.watched_at?.local;
+          if (id && local && (!out[id] || local > out[id])) {
+            out[id] = local;
+          }
         }
+        if (histPage.has_more && histPage.next_cursor) historyCursor = histPage.next_cursor;
+        else break;
       }
-      if (histPage.has_more && histPage.next_cursor) historyCursor = histPage.next_cursor;
-      else break;
+    } catch {
+      // best-effort
     }
-  } catch {
-    // best-effort
-  }
+    return out;
+  };
 
-  const remoteRatings: Record<string, number> = {};
-  let ratingCursor: string | null = null;
-  try {
-    for (let page = 0; page < 10; page += 1) {
-      const qs = new URLSearchParams({ target: 'movie', limit: '200' });
-      if (ratingCursor) qs.set('cursor', ratingCursor);
-      const ratRes = await fetch(`/api/refract/ratings?${qs.toString()}`, { headers: buildHeaders(conn) });
-      if (!ratRes.ok) break;
-      const ratPage = (await ratRes.json()) as RefractRatingsPage;
-      for (const item of ratPage.data) {
-        const id = item.work?.ids?.refract;
-        if (id) remoteRatings[id] = item.value;
+  const fetchMovieRatings = async (): Promise<Record<string, number>> => {
+    const out: Record<string, number> = {};
+    let ratingCursor: string | null = null;
+    try {
+      for (let page = 0; page < 10; page += 1) {
+        const qs = new URLSearchParams({ target: 'movie', limit: '200' });
+        if (ratingCursor) qs.set('cursor', ratingCursor);
+        const ratRes = await fetch(`/api/refract/ratings?${qs.toString()}`, { headers: buildHeaders(conn) });
+        if (!ratRes.ok) break;
+        const ratPage = (await ratRes.json()) as RefractRatingsPage;
+        for (const item of ratPage.data) {
+          const id = item.work?.ids?.refract;
+          if (id) out[id] = item.value;
+        }
+        if (ratPage.has_more && ratPage.next_cursor) ratingCursor = ratPage.next_cursor;
+        else break;
       }
-      if (ratPage.has_more && ratPage.next_cursor) ratingCursor = ratPage.next_cursor;
-      else break;
+    } catch {
+      // best-effort
     }
-  } catch {
-    // best-effort
-  }
+    return out;
+  };
+
+  const [allMovies, watchedDates, remoteRatings] = await Promise.all([
+    fetchMovies(),
+    fetchWatchedDates(),
+    fetchMovieRatings(),
+  ]);
 
   const sortedMovies = [...allMovies].sort((a, b) => {
     const aKey = watchedDates[a.ids.refract] || a.updated_at || '';
@@ -279,47 +308,49 @@ export async function fetchRefractGames(
   conn: RefractConnectionSettings,
   savedBreakdowns: Record<string, ModuleRating>
 ): Promise<MediaItem[]> {
-  const allGames: RefractGamesLibraryItem[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < 20; page += 1) {
-    const qs = new URLSearchParams({ limit: '200' });
-    if (cursor) qs.set('cursor', cursor);
-    const libRes = await fetch(`/api/refract/games/library?${qs.toString()}`, {
-      headers: buildHeaders(conn),
-    });
-    if (!libRes.ok) throw await parseError(libRes);
-    const libPage = (await libRes.json()) as RefractGamesLibraryPage;
-    allGames.push(...libPage.data);
-    if (libPage.has_more && libPage.next_cursor) {
-      cursor = libPage.next_cursor;
-    } else {
-      break;
-    }
-  }
-
-  const remoteRatings: Record<string, number> = {};
-  let ratingCursor: string | null = null;
-  try {
-    for (let page = 0; page < 10; page += 1) {
+  const fetchGames = async (): Promise<RefractGamesLibraryItem[]> => {
+    const out: RefractGamesLibraryItem[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page += 1) {
       const qs = new URLSearchParams({ limit: '200' });
-      if (ratingCursor) qs.set('cursor', ratingCursor);
-      const ratRes = await fetch(`/api/refract/ratings/games?${qs.toString()}`, {
+      if (cursor) qs.set('cursor', cursor);
+      const libRes = await fetch(`/api/refract/games/library?${qs.toString()}`, {
         headers: buildHeaders(conn),
       });
-      if (!ratRes.ok) break;
-      const ratPage = (await ratRes.json()) as RefractGameRatingsPage;
-      for (const item of ratPage.data) {
-        remoteRatings[item.game.ids.refract] = item.value;
-      }
-      if (ratPage.has_more && ratPage.next_cursor) {
-        ratingCursor = ratPage.next_cursor;
-      } else {
-        break;
-      }
+      if (!libRes.ok) throw await parseError(libRes);
+      const libPage = (await libRes.json()) as RefractGamesLibraryPage;
+      out.push(...libPage.data);
+      if (libPage.has_more && libPage.next_cursor) cursor = libPage.next_cursor;
+      else break;
     }
-  } catch {
-    // best-effort
-  }
+    return out;
+  };
+
+  const fetchGameRatings = async (): Promise<Record<string, number>> => {
+    const out: Record<string, number> = {};
+    let ratingCursor: string | null = null;
+    try {
+      for (let page = 0; page < 10; page += 1) {
+        const qs = new URLSearchParams({ limit: '200' });
+        if (ratingCursor) qs.set('cursor', ratingCursor);
+        const ratRes = await fetch(`/api/refract/ratings/games?${qs.toString()}`, {
+          headers: buildHeaders(conn),
+        });
+        if (!ratRes.ok) break;
+        const ratPage = (await ratRes.json()) as RefractGameRatingsPage;
+        for (const item of ratPage.data) {
+          out[item.game.ids.refract] = item.value;
+        }
+        if (ratPage.has_more && ratPage.next_cursor) ratingCursor = ratPage.next_cursor;
+        else break;
+      }
+    } catch {
+      // best-effort
+    }
+    return out;
+  };
+
+  const [allGames, remoteRatings] = await Promise.all([fetchGames(), fetchGameRatings()]);
 
   const filtered = allGames.filter((entry) => {
     if (entry.last_played_at) return true;

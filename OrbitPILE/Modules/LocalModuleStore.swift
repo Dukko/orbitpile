@@ -196,6 +196,7 @@ final class LiveLibraryCache: @unchecked Sendable {
         var refractMovies: [MediaItem] = []
         var refractGames: [MediaItem] = []
         var refractSyncedAt: Date?
+        var refractETag: String?
     }
 
     private let fileURL: URL
@@ -259,17 +260,23 @@ final class LiveLibraryCache: @unchecked Sendable {
         writeLocked(snapshot)
     }
 
-    func loadRefract() -> (movies: [MediaItem], games: [MediaItem], syncedAt: Date)? {
+    func loadRefract() -> (movies: [MediaItem], games: [MediaItem], syncedAt: Date, etag: String?)? {
         lock.lock()
         defer { lock.unlock() }
         let snapshot = readLocked()
         guard let syncedAt = snapshot.refractSyncedAt else {
             return nil
         }
-        return (snapshot.refractMovies, snapshot.refractGames, syncedAt)
+        return (snapshot.refractMovies, snapshot.refractGames, syncedAt, snapshot.refractETag)
     }
 
-    func saveRefract(movies: [MediaItem], games: [MediaItem], username: String?, syncedAt: Date = Date()) {
+    func saveRefract(
+        movies: [MediaItem],
+        games: [MediaItem],
+        username: String?,
+        syncedAt: Date = Date(),
+        etag: String? = nil
+    ) {
         lock.lock()
         defer { lock.unlock() }
         var snapshot = readLocked()
@@ -277,6 +284,7 @@ final class LiveLibraryCache: @unchecked Sendable {
         snapshot.refractMovies = movies
         snapshot.refractGames = games
         snapshot.refractSyncedAt = syncedAt
+        snapshot.refractETag = etag
         writeLocked(snapshot)
     }
 
@@ -288,6 +296,7 @@ final class LiveLibraryCache: @unchecked Sendable {
         snapshot.refractMovies = []
         snapshot.refractGames = []
         snapshot.refractSyncedAt = nil
+        snapshot.refractETag = nil
         writeLocked(snapshot)
     }
 

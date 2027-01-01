@@ -26,6 +26,7 @@ import {
   type RatingModuleId,
 } from './lib/modules';
 import {
+  checkRefractChangesHead,
   deleteRefractRating,
   fetchRefractGames,
   fetchRefractMe,
@@ -188,13 +189,37 @@ export function App() {
   const loadRefractLibraries = useCallback(
     async (
       conn: RefractConnectionSettings,
-      breakdowns: Record<string, ModuleRating>
+      breakdowns: Record<string, ModuleRating>,
+      options?: { checkETag?: boolean }
     ): Promise<{ movies: number; games: number }> => {
       setRefractError(null);
       try {
-        const [movies, games] = await Promise.all([
+        const cache = loadLiveCache();
+        const hasCached = Boolean(cache.refractSyncedAt);
+        if (options?.checkETag !== false && hasCached && cache.refractETag) {
+          try {
+            const head = await checkRefractChangesHead(conn, cache.refractETag);
+            if (!head.changed) {
+              const syncedAt = new Date().toISOString();
+              setRefractSyncedAt(syncedAt);
+              saveLiveCache({
+                refractSyncedAt: syncedAt,
+                refractETag: head.etag ?? cache.refractETag,
+              });
+              return {
+                movies: (cache.refractMovies ?? []).length,
+                games: (cache.refractGames ?? []).length,
+              };
+            }
+          } catch {
+            // fall through to full fetch
+          }
+        }
+
+        const [movies, games, head] = await Promise.all([
           fetchRefractMovies(conn, breakdowns),
           fetchRefractGames(conn, breakdowns),
+          checkRefractChangesHead(conn, null).catch(() => ({ changed: true, etag: null })),
         ]);
         const syncedAt = new Date().toISOString();
         setRefractModuleItems({ movies, games });
@@ -204,6 +229,7 @@ export function App() {
           refractMovies: movies,
           refractGames: games,
           refractSyncedAt: syncedAt,
+          refractETag: head.etag,
         });
         return { movies: movies.length, games: games.length };
       } catch (err) {
@@ -712,7 +738,7 @@ export function App() {
     setRefractConnection(conn);
     saveRefractConnection(conn);
     const label = me.username ? `@${me.username}` : me.display_name || 'Refract';
-    const counts = await loadRefractLibraries(conn, refractBreakdowns);
+    const counts = await loadRefractLibraries(conn, refractBreakdowns, { checkETag: false });
     setRefractNotice(
       conn.scopes.includes('ratings:write')
         ? `Connected to Refract as ${label} (${counts.movies} movies, ${counts.games} games).`

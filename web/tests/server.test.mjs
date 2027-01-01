@@ -101,6 +101,16 @@ test('Refract proxy enforces allowlist, forwards bearer token or injects server-
         res.end(JSON.stringify({ id: 'mem-1', username: 'dukko', display_name: 'Duccio', credential: { scopes: ['profile:read', 'ratings:write'] } }));
         return;
       }
+      if (req.method === 'GET' && req.url === '/v1/changes/head') {
+        if (req.headers['if-none-match'] === 'W/"cursor-1"') {
+          res.writeHead(304, { ETag: 'W/"cursor-1"' });
+          res.end();
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', ETag: 'W/"cursor-2"' });
+        res.end(JSON.stringify({ cursor: 'cursor-2' }));
+        return;
+      }
       if (req.method === 'GET' && req.url.startsWith('/v1/games/library')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ data: [], next_cursor: null, has_more: false }));
@@ -168,6 +178,16 @@ test('Refract proxy enforces allowlist, forwards bearer token or injects server-
     assert.equal(gamesRes.status, 200);
     assert.equal(seen[3].url, '/v1/games/library?limit=200&cursor=page2');
     assert.equal(seen[3].auth, 'Bearer rfk_super_secret_test');
+
+    const head200 = await fetch(`${proxyUrl}/api/refract/changes/head`);
+    assert.equal(head200.status, 200);
+    assert.equal(head200.headers.get('etag'), 'W/"cursor-2"');
+
+    const head304 = await fetch(`${proxyUrl}/api/refract/changes/head`, {
+      headers: { 'If-None-Match': 'W/"cursor-1"' },
+    });
+    assert.equal(head304.status, 304);
+    assert.equal(head304.headers.get('etag'), 'W/"cursor-1"');
   } finally {
     await close(proxy);
     await close(mockRefract);

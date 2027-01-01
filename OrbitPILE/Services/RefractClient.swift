@@ -344,7 +344,39 @@ final class RefractClient: Sendable {
         return try JSONDecoder().decode(RefractMember.self, from: data)
     }
 
-    func fetchCompletedMovies(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+    func checkChangesHead(etag: String?) async throws -> (changed: Bool, etag: String?) {
+        var request = makeRequest(path: "/v1/changes/head", method: "GET")
+        if let etag, !etag.isEmpty {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw RefractError.network(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw RefractError.network("Invalid response from Refract.")
+        }
+        if http.statusCode == 304 {
+            return (false, http.value(forHTTPHeaderField: "ETag") ?? etag)
+        }
+        if (200...299).contains(http.statusCode) {
+            return (true, http.value(forHTTPHeaderField: "ETag"))
+        }
+        let problem = try? JSONDecoder().decode(RefractProblem.self, from: data)
+        if http.statusCode == 401 { throw RefractError.unauthorized }
+        if http.statusCode == 403 { throw RefractError.missingScope(problem?.detail ?? problem?.title ?? "required") }
+        if http.statusCode == 429 { throw RefractError.rateLimited }
+        throw RefractError.server(problem?.detail ?? problem?.title ?? "Refract returned HTTP \(http.statusCode).")
+    }
+
+    private func fetchAllMovieLibraryItems() async throws -> [RefractLibraryItem] {
         var allMovies: [RefractLibraryItem] = []
         var cursor: String?
         for _ in 0..<15 {
@@ -364,7 +396,10 @@ final class RefractClient: Sendable {
                 break
             }
         }
+        return allMovies
+    }
 
+    private func fetchMovieWatchedDates() async -> [String: String] {
         var watchedDates: [String: String] = [:]
         var historyCursor: String?
         for _ in 0..<10 {
@@ -390,7 +425,10 @@ final class RefractClient: Sendable {
                 break
             }
         }
+        return watchedDates
+    }
 
+    private func fetchMovieRatings() async -> [String: Int] {
         var remoteRatings: [String: Int] = [:]
         var ratingCursor: String?
         for _ in 0..<10 {
@@ -415,6 +453,14 @@ final class RefractClient: Sendable {
                 break
             }
         }
+        return remoteRatings
+    }
+
+    func fetchCompletedMovies(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+        async let libraryTask = fetchAllMovieLibraryItems()
+        async let datesTask = fetchMovieWatchedDates()
+        async let ratingsTask = fetchMovieRatings()
+        let (allMovies, watchedDates, remoteRatings) = (try await libraryTask, await datesTask, await ratingsTask)
 
         let sortedMovies = allMovies.sorted { lhs, rhs in
             let lhsKey = watchedDates[lhs.ids.refract] ?? lhs.updatedAt ?? ""
@@ -471,7 +517,7 @@ final class RefractClient: Sendable {
         }
     }
 
-    func fetchRecentlyPlayedGames(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+    private func fetchAllGameLibraryItems() async throws -> [RefractGameLibraryItem] {
         var allGames: [RefractGameLibraryItem] = []
         var cursor: String?
         for _ in 0..<20 {
@@ -487,7 +533,10 @@ final class RefractClient: Sendable {
                 break
             }
         }
+        return allGames
+    }
 
+    private func fetchGameRatings() async -> [String: Int] {
         var remoteRatings: [String: Int] = [:]
         var ratingCursor: String?
         for _ in 0..<10 {
@@ -507,6 +556,13 @@ final class RefractClient: Sendable {
                 break
             }
         }
+        return remoteRatings
+    }
+
+    func fetchRecentlyPlayedGames(savedBreakdowns: [String: ModuleRating] = [:]) async throws -> [MediaItem] {
+        async let gamesTask = fetchAllGameLibraryItems()
+        async let ratingsTask = fetchGameRatings()
+        let (allGames, remoteRatings) = (try await gamesTask, await ratingsTask)
 
         let playedStatuses: Set<String> = ["in_progress", "completed", "on_hold", "dropped"]
         let filtered = allGames.filter { entry in

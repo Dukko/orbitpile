@@ -400,6 +400,30 @@ final class RefractClientTests: XCTestCase {
         XCTAssertEqual(MediaDateFormat.shortLabel(from: "2025-09-12"), "Sep 12, 2025")
     }
 
+    func testChangesHeadReturnsFalseOn304AndETagOn200() async throws {
+        var sawIfNoneMatch: String?
+        RefractMockProtocol.handler = { req in
+            XCTAssertEqual(req.url?.path, "/v1/changes/head")
+            sawIfNoneMatch = req.value(forHTTPHeaderField: "If-None-Match")
+            if sawIfNoneMatch == #"W/"cursor-abc""# {
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 304, httpVersion: nil, headerFields: ["ETag": #"W/"cursor-abc""#])!
+                return (resp, Data())
+            }
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": #"W/"cursor-def""#])!
+            return (resp, Data(#"{"cursor":"cursor-def"}"#.utf8))
+        }
+
+        let client = RefractClient(apiKey: "rfk_test_123", session: makeSession())
+        let first = try await client.checkChangesHead(etag: nil)
+        XCTAssertTrue(first.changed)
+        XCTAssertEqual(first.etag, #"W/"cursor-def""#)
+
+        let second = try await client.checkChangesHead(etag: #"W/"cursor-abc""#)
+        XCTAssertEqual(sawIfNoneMatch, #"W/"cursor-abc""#)
+        XCTAssertFalse(second.changed)
+        XCTAssertEqual(second.etag, #"W/"cursor-abc""#)
+    }
+
     func testProblemErrors401And403() async {
         RefractMockProtocol.handler = { req in
             let resp = HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!

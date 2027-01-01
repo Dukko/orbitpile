@@ -34,6 +34,7 @@ const ALLOWED_ROUTES = [
 
 const REFRACT_ALLOWED_ROUTES = [
   { methods: ['GET'], pattern: /^me$/ },
+  { methods: ['GET'], pattern: /^changes\/head$/ },
   { methods: ['GET'], pattern: /^library$/ },
   { methods: ['GET'], pattern: /^history\/movies$/ },
   { methods: ['GET'], pattern: /^ratings$/ },
@@ -248,6 +249,9 @@ export function createServer(options = {}) {
         if (req.headers['content-type']) {
           upstreamHeaders['content-type'] = String(req.headers['content-type']);
         }
+        if (req.headers['if-none-match']) {
+          upstreamHeaders['if-none-match'] = String(req.headers['if-none-match']);
+        }
 
         const clientAuth = req.headers['authorization'];
         if (typeof clientAuth === 'string' && clientAuth.trim()) {
@@ -284,6 +288,13 @@ export function createServer(options = {}) {
         };
         const contentType = upstreamResponse.headers.get('content-type');
         if (contentType) responseHeaders['Content-Type'] = contentType;
+        const etag = upstreamResponse.headers.get('etag');
+        if (etag) responseHeaders['ETag'] = etag;
+        if (upstreamResponse.status === 304) {
+          res.writeHead(304, responseHeaders);
+          res.end();
+          return;
+        }
         const arrayBuffer = await upstreamResponse.arrayBuffer();
         res.writeHead(upstreamResponse.status, responseHeaders);
         res.end(Buffer.from(arrayBuffer));
@@ -332,6 +343,9 @@ export function createServer(options = {}) {
         }
         if (req.headers['content-type']) {
           upstreamHeaders['content-type'] = String(req.headers['content-type']);
+        }
+        if (req.headers['if-none-match']) {
+          upstreamHeaders['if-none-match'] = String(req.headers['if-none-match']);
         }
 
         const clientApiKey = req.headers['x-api-key'];

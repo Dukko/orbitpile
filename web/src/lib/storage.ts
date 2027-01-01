@@ -35,6 +35,7 @@ export interface LiveCacheSnapshot {
   refractMovies?: MediaItem[];
   refractGames?: MediaItem[];
   refractSyncedAt?: string | null;
+  refractETag?: string | null;
 }
 
 export const LIVE_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -71,7 +72,13 @@ export function clearBookOrbitCache(): void {
 }
 
 export function clearRefractCache(): void {
-  saveLiveCache({ refractUsername: null, refractMovies: [], refractGames: [], refractSyncedAt: null });
+  saveLiveCache({
+    refractUsername: null,
+    refractMovies: [],
+    refractGames: [],
+    refractSyncedAt: null,
+    refractETag: null,
+  });
 }
 
 export function loadArtworkUrlCache(): Record<string, string> {
